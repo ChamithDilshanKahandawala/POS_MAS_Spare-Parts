@@ -76,9 +76,11 @@ const userSchema = new mongoose.Schema(
     stepUpOtpExpiresAt: { type: Date, default: null },
     stepUpVerifiedAt: { type: Date, default: null },
 
-    // OTP send throttling (services/otpDelivery.js), shared by login and
-    // step-up codes. otpSendDay is the Colombo calendar day the count is for.
+    // OTP send throttling (services/otpDelivery.js): a resend cooldown per
+    // purpose (login, step-up) and one daily count shared by both.
+    // otpSendDay is the Colombo calendar day the count is for.
     otpLastSentAt: { type: Date, default: null },
+    stepUpLastSentAt: { type: Date, default: null },
     otpSendDay: { type: String, default: null },
     otpSendCount: { type: Number, default: 0 },
 

@@ -123,3 +123,44 @@ test('staff can see performance; each seller only sees their own; days is valida
   assert.equal((await perf(tokens.b, sellerA)).status, 404, 'not a member of seller A');
   assert.equal((await perf(tokens.a, sellerA, '?days=14')).status, 400);
 });
+
+// --- Review fixes ---
+
+test('average order leaves out returned (refused) parcels, like sales does', async () => {
+  const { summarizeForTests } = require('../services/sellerStats');
+  const t = summarizeForTests([{ orders: 10, cancelled: 0, returned: 5, salesCents: 5000 }]);
+  assert.equal(t.averageOrderCents, 1000);
+});
+
+test('a page view before the backfill does not stop older history from being built', async () => {
+  const { resetLiveRebuildsForTests } = require('../services/sellerStats');
+  const ownerC = await createUser({ name: 'C Owner', email: 'c10p@test.apexora' });
+  const sellerC = await Seller.create({ name: 'Perf C', legalName: 'Perf C Ltd', brNumber: 'BR-PC', status: 'active', slug: 'perf-c' });
+  await SellerMember.create({ user: ownerC._id, seller: sellerC._id, role: 'seller_owner' });
+  await insertParcel({ seller: sellerC, createdAt: daysAgo(20), status: 'delivered', shippedAt: daysAgo(20, 20), deliveredAt: daysAgo(18), lines: [[listingX, 'Brake Pad', 1, 150000]] });
+  const tokenC = (await loginFlow('c10p@test.apexora')).accessToken;
+
+  resetLiveRebuildsForTests();
+  const before = await perf(tokenC, sellerC, '?days=30');
+  assert.equal(before.body.totals.orders, 0, 'only today/yesterday exist after a page view');
+
+  await runNightlyStats();
+  resetLiveRebuildsForTests();
+  const after = await perf(tokenC, sellerC, '?days=30');
+  assert.equal(after.body.totals.orders, 1, 'the nightly job filled in the older days');
+});
+
+test('a parcel refused weeks after it was ordered is reflected after the nightly run', async () => {
+  const { resetLiveRebuildsForTests } = require('../services/sellerStats');
+  const id = await insertParcel({ seller: sellerB, createdAt: daysAgo(15), status: 'shipped', shippedAt: daysAgo(14), lines: [[listingY, 'Spark Plug', 2, 25000]] });
+  await rebuildSellerStats(sellerB._id, dayKey(daysAgo(30)), dayKey(new Date()));
+  resetLiveRebuildsForTests();
+  assert.equal((await perf(tokens.b, sellerB, '?days=30')).body.totals.salesCents, 50000);
+
+  await SellerOrder.collection.updateOne({ _id: id }, { $set: { status: 'returned', updatedAt: new Date() } });
+  await runNightlyStats();
+  resetLiveRebuildsForTests();
+  const res = await perf(tokens.b, sellerB, '?days=30');
+  assert.equal(res.body.totals.salesCents, 0);
+  assert.equal(res.body.totals.returned, 1);
+});

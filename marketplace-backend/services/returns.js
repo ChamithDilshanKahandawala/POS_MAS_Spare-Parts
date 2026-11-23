@@ -12,7 +12,7 @@ const SellerMember = require('../models/SellerMember');
 const { getEffectiveCategory } = require('./categoryRules');
 const { getPlatformSettings } = require('./platformSettings');
 const { notify } = require('./notifications');
-const { queueMessage } = require('./messaging');
+const { queueMessage, queueMessageSafely } = require('./messaging');
 const { restock } = require('./stockReservation');
 const { roundHalfUp } = require('./ledger');
 
@@ -190,7 +190,7 @@ async function createReturnRequest({ customerId, sellerOrderId, reason, customer
   });
   const ownerId = await ownerUserId(sellerOrder.seller);
   if (ownerId) {
-    await queueMessage({
+    await queueMessageSafely({
       userId: ownerId,
       template: 'return.requested',
       vars: {
@@ -299,9 +299,9 @@ async function adminDecide({ returnId, actor, actorRole, uphold, note }) {
   await notify({ userId: claimed.customer, ...payload, link: '/orders' });
   await notifySellerOwner(claimed.seller, { ...payload, link: '/seller/returns' });
   const decidedVars = { requestNumber: claimed.requestNumber, orderNumber: claimed.orderNumber, decision: claimed.decision, note };
-  await queueMessage({ userId: claimed.customer, template: 'return.decided', vars: decidedVars });
+  await queueMessageSafely({ userId: claimed.customer, template: 'return.decided', vars: decidedVars });
   const decidedOwner = await ownerUserId(claimed.seller);
-  if (decidedOwner) await queueMessage({ userId: decidedOwner, template: 'return.decided', vars: decidedVars });
+  if (decidedOwner) await queueMessageSafely({ userId: decidedOwner, template: 'return.decided', vars: decidedVars });
   return claimed;
 }
 

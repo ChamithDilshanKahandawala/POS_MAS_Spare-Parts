@@ -3,15 +3,16 @@ const { getColomboDateParts } = require('../utils/colomboDate');
 const { sendNow } = require('./messaging');
 
 // One place that issues and delivers OTP codes (login and step-up): SMS when
-// the user has a phone, otherwise email; a resend cooldown and a per-user
-// daily cap shared by both purposes. Limits read env at call time so tests
-// can tighten them per test (.env.test relaxes them for everything else).
+// the user has a phone (email if that fails or there's no phone); a resend
+// cooldown per purpose, so a step-up right after logging in isn't blocked,
+// and one daily cap for both. Limits are read from env at call time so tests
+// can tighten them (scripts/run-tests.js relaxes them for everything else).
 const cooldownMs = () => Number(process.env.OTP_RESEND_COOLDOWN_SECONDS ?? 60) * 1000;
 const dailyLimit = () => Number(process.env.OTP_DAILY_LIMIT ?? 10);
 
 const FIELDS = {
-  login: { hash: 'otpCodeHash', expires: 'otpExpiresAt', template: 'otp.login' },
-  stepup: { hash: 'stepUpOtpHash', expires: 'stepUpOtpExpiresAt', template: 'otp.stepup' },
+  login: { hash: 'otpCodeHash', expires: 'otpExpiresAt', lastSent: 'otpLastSentAt', template: 'otp.login' },
+  stepup: { hash: 'stepUpOtpHash', expires: 'stepUpOtpExpiresAt', lastSent: 'stepUpLastSentAt', template: 'otp.stepup' },
 };
 
 class OtpRateLimited extends Error {
@@ -33,7 +34,7 @@ async function issueOtp(user, purpose, now = new Date()) {
   const fields = FIELDS[purpose];
   if (!fields) throw new Error(`Unknown OTP purpose: ${purpose}`);
 
-  const sinceLast = user.otpLastSentAt ? now - user.otpLastSentAt : Infinity;
+  const sinceLast = user[fields.lastSent] ? now - user[fields.lastSent] : Infinity;
   if (sinceLast < cooldownMs()) {
     const wait = Math.ceil((cooldownMs() - sinceLast) / 1000);
     throw new OtpRateLimited(`Please wait ${wait} seconds before requesting another code.`, wait);
@@ -44,11 +45,11 @@ async function issueOtp(user, purpose, now = new Date()) {
     throw new OtpRateLimited('Too many codes requested today. Please try again tomorrow.', null);
   }
 
-  const previous = { lastSentAt: user.otpLastSentAt, day: user.otpSendDay, count: user.otpSendCount };
+  const previous = { lastSentAt: user[fields.lastSent], day: user.otpSendDay, count: user.otpSendCount };
   const code = generateOtpCode();
   user[fields.hash] = await hashOtpCode(code);
   user[fields.expires] = otpExpiryDate();
-  user.otpLastSentAt = now;
+  user[fields.lastSent] = now;
   user.otpSendDay = today;
   user.otpSendCount = sentToday + 1;
   await user.save();
@@ -57,7 +58,7 @@ async function issueOtp(user, purpose, now = new Date()) {
     await sendNow({ user, template: fields.template, vars: { code } });
   } catch (err) {
     // Nothing reached the user, so this attempt doesn't count toward limits.
-    user.otpLastSentAt = previous.lastSentAt;
+    user[fields.lastSent] = previous.lastSentAt;
     user.otpSendDay = previous.day;
     user.otpSendCount = previous.count;
     await user.save();

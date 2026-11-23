@@ -6,7 +6,7 @@ const Seller = require('../models/Seller');
 const SellerMember = require('../models/SellerMember');
 const { getPlatformSettings } = require('./platformSettings');
 const { notify } = require('./notifications');
-const { queueMessage } = require('./messaging');
+const { queueMessageSafely } = require('./messaging');
 
 async function ownerUserId(sellerId) {
   const owner = await SellerMember.findOne({ seller: sellerId, role: 'seller_owner', status: 'active' }).select('user').lean();
@@ -246,7 +246,7 @@ async function markPaid(payoutId, { bankReference, paidDate }) {
       body: `Bank reference: ${bankReference}`,
       link: '/seller/finance',
     });
-    await queueMessage({ userId: ownerId, template: 'payout.paid', vars: { amount: (payout.netCents / 100).toFixed(2), reference: bankReference } });
+    await queueMessageSafely({ userId: ownerId, template: 'payout.paid', vars: { amount: (payout.netCents / 100).toFixed(2), reference: bankReference } });
   }
   return payout;
 }
@@ -280,7 +280,7 @@ async function markFailed(payoutId, { reason }) {
       body: reason,
       link: '/seller/finance',
     });
-    await queueMessage({ userId: ownerId, template: 'payout.failed', vars: { amount: (payout.netCents / 100).toFixed(2), reason } });
+    await queueMessageSafely({ userId: ownerId, template: 'payout.failed', vars: { amount: (payout.netCents / 100).toFixed(2), reason } });
   }
   return payout;
 }

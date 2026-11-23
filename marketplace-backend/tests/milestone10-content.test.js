@@ -122,3 +122,15 @@ test('banners need an image; the public image is the published one only', async 
   const page = content.pages[0]._id;
   assert.equal((await admin('delete', `/${page}`)).status, 404, 'fixed slots cannot be deleted');
 });
+
+test('saving one language keeps the other translations', async () => {
+  await load();
+  const about = content.pages.find((p) => p.key === 'about');
+  await admin('put', `/${about._id}`).send({ title: { en: 'About', si: 'අප ගැන', ta: 'எங்களைப் பற்றி' } }).expect(200);
+  const res = await admin('put', `/${about._id}`).send({ title: { en: 'About Apexora' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(
+    { en: res.body.block.draft.title.en, si: res.body.block.draft.title.si, ta: res.body.block.draft.title.ta },
+    { en: 'About Apexora', si: 'අප ගැන', ta: 'எங்களைப் பற்றி' },
+  );
+});

@@ -49,6 +49,7 @@ async function rebuildSellerStats(sellerId, fromKey, toKey) {
         _id: byDay('createdAt'),
         orders: { $sum: 1 },
         cancelled: { $sum: { $cond: [{ $eq: ['$status', 'cancelled'] }, 1, 0] } },
+        returned: { $sum: { $cond: [{ $eq: ['$status', 'returned'] }, 1, 0] } },
         salesCents: { $sum: { $cond: [{ $in: ['$status', NOT_A_SALE] }, 0, '$itemsTotalCents'] } },
       } },
     ]),
@@ -81,7 +82,7 @@ async function rebuildSellerStats(sellerId, fromKey, toKey) {
   ]);
 
   const rows = Object.fromEntries(daysBetween(fromKey, toKey).map((day) => [day, {
-    seller, day, orders: 0, cancelled: 0, salesCents: 0, itemsSold: 0, shipped: 0, shippedOnTime: 0, delivered: 0, returnRequests: 0, listings: [],
+    seller, day, orders: 0, cancelled: 0, returned: 0, salesCents: 0, itemsSold: 0, shipped: 0, shippedOnTime: 0, delivered: 0, returnRequests: 0, listings: [],
   }]));
   const merge = (list) => list.forEach(({ _id, ...vals }) => rows[_id] && Object.assign(rows[_id], vals));
   merge(placed); merge(shipped); merge(delivered); merge(returns);
@@ -101,11 +102,12 @@ async function rebuildSellerStats(sellerId, fromKey, toKey) {
 
 function summarize(rows) {
   const t = rows.reduce((acc, r) => {
-    for (const k of ['orders', 'cancelled', 'salesCents', 'itemsSold', 'shipped', 'shippedOnTime', 'delivered', 'returnRequests']) acc[k] += r[k] || 0;
+    for (const k of ['orders', 'cancelled', 'returned', 'salesCents', 'itemsSold', 'shipped', 'shippedOnTime', 'delivered', 'returnRequests']) acc[k] += r[k] || 0;
     return acc;
-  }, { orders: 0, cancelled: 0, salesCents: 0, itemsSold: 0, shipped: 0, shippedOnTime: 0, delivered: 0, returnRequests: 0 });
+  }, { orders: 0, cancelled: 0, returned: 0, salesCents: 0, itemsSold: 0, shipped: 0, shippedOnTime: 0, delivered: 0, returnRequests: 0 });
   const rate = (n, d) => (d > 0 ? n / d : null);
-  const kept = t.orders - t.cancelled;
+  // Same orders as salesCents counts: neither cancelled nor returned.
+  const kept = t.orders - t.cancelled - t.returned;
   return {
     ...t,
     averageOrderCents: kept > 0 ? Math.round(t.salesCents / kept) : null,
@@ -115,8 +117,12 @@ function summarize(rows) {
   };
 }
 
-// GET /api/seller/performance?days=7|30|90 — today and yesterday are rebuilt
-// live (they change through the day); older days come from the nightly job.
+// Today and yesterday change through the day, so the page rebuilds them — but
+// at most every LIVE_REBUILD_MS per seller, not on every request.
+const LIVE_REBUILD_MS = 5 * 60e3;
+const lastLiveRebuild = new Map();
+
+// GET /api/seller/performance?days=7|30|90 — older days come from the nightly job.
 async function getSellerPerformance(sellerId, days, now = new Date()) {
   const today = dayKey(now);
   const fromKey = dayKey(new Date(dayStart(today).getTime() - (days - 1) * DAY_MS + 3600e3));
@@ -124,7 +130,11 @@ async function getSellerPerformance(sellerId, days, now = new Date()) {
   const prevToKey = dayKey(new Date(dayStart(fromKey).getTime() - DAY_MS + 3600e3));
   const yesterday = dayKey(new Date(dayStart(today).getTime() - DAY_MS + 3600e3));
 
-  await rebuildSellerStats(sellerId, yesterday, today);
+  const last = lastLiveRebuild.get(String(sellerId));
+  if (!last || now - last >= LIVE_REBUILD_MS) {
+    await rebuildSellerStats(sellerId, yesterday, today);
+    lastLiveRebuild.set(String(sellerId), now.getTime());
+  }
   const [rows, prevRows] = await Promise.all([
     SellerDailyStats.find({ seller: sellerId, day: { $gte: fromKey, $lte: today } }).lean(),
     SellerDailyStats.find({ seller: sellerId, day: { $gte: prevFromKey, $lte: prevToKey } }).lean(),
@@ -153,28 +163,47 @@ async function getSellerPerformance(sellerId, days, now = new Date()) {
   return { days, from: fromKey, to: today, totals: summarize(rows), previous: summarize(prevRows), series, topListings };
 }
 
-// Nightly: recent days for every seller with recent activity (late
-// cancellations, deliveries and returns change them), plus a one-time
-// backfill for sellers with orders but no stats rows yet.
+// Nightly:
+// - backfill: any seller whose stats start later than their first order
+//   (never built, or only today/yesterday from a page view) gets the gap built;
+// - late changes: a seller whose parcels changed in the last week (cancelled,
+//   returned, shipped, delivered) or got a return request has every day from
+//   the oldest such parcel's order date rebuilt.
 async function runNightlyStats(now = new Date()) {
   const today = dayKey(now);
   const recentFrom = dayKey(new Date(dayStart(today).getTime() - (REBUILD_RECENT_DAYS - 1) * DAY_MS + 3600e3));
   const since = dayStart(recentFrom);
-  const [active, withStats, firstOrders] = await Promise.all([
-    SellerOrder.distinct('seller', { $or: [{ createdAt: { $gte: since } }, { shippedAt: { $gte: since } }, { deliveredAt: { $gte: since } }] }),
-    SellerDailyStats.distinct('seller'),
-    SellerOrder.aggregate([{ $group: { _id: '$seller', first: { $min: '$createdAt' } } }]),
+  const [sellersWithOrders, statsStart, changedOrders, recentReturns] = await Promise.all([
+    SellerOrder.distinct('seller'),
+    SellerDailyStats.aggregate([{ $group: { _id: '$seller', firstDay: { $min: '$day' } } }]),
+    SellerOrder.aggregate([
+      { $match: { updatedAt: { $gte: since } } },
+      { $group: { _id: '$seller', oldest: { $min: '$createdAt' } } },
+    ]),
+    ReturnRequest.distinct('seller', { createdAt: { $gte: since } }),
   ]);
-  const hasStats = new Set(withStats.map(String));
-  let rebuilt = 0;
-  for (const { _id, first } of firstOrders) {
-    if (!hasStats.has(String(_id))) { await rebuildSellerStats(_id, dayKey(first), today); rebuilt += 1; }
+
+  const rebuildFrom = new Map(); // sellerId -> earliest day key to rebuild
+  const want = (sellerId, fromKey) => {
+    const k = String(sellerId);
+    if (!rebuildFrom.has(k) || fromKey < rebuildFrom.get(k).from) rebuildFrom.set(k, { id: sellerId, from: fromKey });
+  };
+
+  const firstStatDay = new Map(statsStart.map((s) => [String(s._id), s.firstDay]));
+  for (const sellerId of sellersWithOrders) {
+    const firstDay = firstStatDay.get(String(sellerId));
+    const earlier = await SellerOrder.findOne({ seller: sellerId, ...(firstDay ? { createdAt: { $lt: dayStart(firstDay) } } : {}) })
+      .sort({ createdAt: 1 }).select('createdAt').lean();
+    if (earlier) want(sellerId, dayKey(earlier.createdAt));
   }
-  for (const sellerId of active) {
-    if (hasStats.has(String(sellerId))) { await rebuildSellerStats(sellerId, recentFrom, today); rebuilt += 1; }
-  }
-  return rebuilt;
+  for (const { _id, oldest } of changedOrders) want(_id, dayKey(oldest) < recentFrom ? dayKey(oldest) : recentFrom);
+  for (const sellerId of recentReturns) want(sellerId, recentFrom);
+
+  for (const { id, from } of rebuildFrom.values()) await rebuildSellerStats(id, from, today);
+  return rebuildFrom.size;
 }
+
+function resetLiveRebuildsForTests() { lastLiveRebuild.clear(); }
 
 let lastRunDay = null;
 function startSellerStatsJob() {
@@ -198,4 +227,4 @@ function startSellerStatsJob() {
   setInterval(tick, 3600e3);
 }
 
-module.exports = { rebuildSellerStats, getSellerPerformance, runNightlyStats, startSellerStatsJob, dayKey };
+module.exports = { rebuildSellerStats, getSellerPerformance, runNightlyStats, startSellerStatsJob, dayKey, resetLiveRebuildsForTests, summarizeForTests: summarize };

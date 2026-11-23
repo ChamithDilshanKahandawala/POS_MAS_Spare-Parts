@@ -1,5 +1,5 @@
 const SellerApplication = require('../models/SellerApplication');
-const { queueMessage, sendNow } = require('../services/messaging');
+const { queueMessageSafely, sendNow } = require('../services/messaging');
 const Seller = require('../models/Seller');
 const { logAction } = require('../services/auditLog');
 const { createInvite } = require('../services/invites');
@@ -104,7 +104,7 @@ const requestInfo = async (req, res) => {
   application.infoRequestedMessage = req.body.message;
   await application.save();
 
-  await queueMessage({ to: application.email, template: 'application.info_requested', vars: { storeName: application.storeName, message: req.body.message } });
+  await queueMessageSafely({ to: application.email, template: 'application.info_requested', vars: { storeName: application.storeName, message: req.body.message } });
 
   await logAction({
     actor: req.user,
@@ -190,7 +190,7 @@ const rejectApplication = async (req, res) => {
   application.rejectedReason = req.body.reason;
   await application.save();
 
-  await queueMessage({ to: application.email, template: 'application.rejected', vars: { storeName: application.storeName, reason: req.body.reason } });
+  await queueMessageSafely({ to: application.email, template: 'application.rejected', vars: { storeName: application.storeName, reason: req.body.reason } });
 
   await logAction({
     actor: req.user,

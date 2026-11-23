@@ -139,3 +139,11 @@ test('an older account stored without an addresses field still opens', async () 
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.deepEqual(res.body.customer.addresses, []);
 });
+
+test('a customer who also runs a store cannot be deactivated from Customers', async () => {
+  const shop = await User.findOne({ email: 'shop10@test.apexora' });
+  const res = await admin('post', `/${shop._id}/deactivate`).send({ reason: 'Testing the store guard' });
+  assert.equal(res.status, 409);
+  assert.match(res.body.message, /runs a store/);
+  assert.equal((await User.findById(shop._id)).isActive, true);
+});

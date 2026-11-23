@@ -10,7 +10,7 @@ const SellerOrder = require('../models/SellerOrder');
 const Seller = require('../models/Seller');
 const { consume, release, restock } = require('../services/stockReservation');
 const { notify } = require('../services/notifications');
-const { queueMessage } = require('../services/messaging');
+const { queueMessageSafely } = require('../services/messaging');
 const { logAction } = require('../services/auditLog');
 const { postDeliveryLedgerEntries } = require('../services/ledger');
 const LedgerEntry = require('../models/LedgerEntry');
@@ -217,13 +217,13 @@ const transitionOrder = async (req, res) => {
     outgoing.push({ userId: order.customer, template: 'order.shipped', vars: { orderNumber: order.orderNumber, courier: order.courier || courier, trackingNumber: trackingNumber || order.trackingNumber, amount: (order.codAmountCents / 100).toFixed(2) } });
   }
   await order.save();
-  for (const message of outgoing) await queueMessage(message);
 
   // Milestone 7 Part A.2 — posts the sale+commission ledger entries
   // exactly once, atomically claimed inside the service itself (see
   // services/ledger.js) — safe to call unconditionally here even on a
   // route that could theoretically be hit twice for the same order.
   if (transition.to === 'delivered') await postDeliveryLedgerEntries(order._id);
+  for (const message of outgoing) await queueMessageSafely(message);
 
   res.json({ order: order.toObject() });
 };

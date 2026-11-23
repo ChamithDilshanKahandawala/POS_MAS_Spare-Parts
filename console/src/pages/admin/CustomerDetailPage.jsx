@@ -137,7 +137,9 @@ export default function CustomerDetailPage() {
               </div>
             )}
             <textarea className="input-field" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t('customersPage.detail.reasonPlaceholder')} aria-label={t('customersPage.detail.reasonPlaceholder')} />
-            {c.isActive ? (
+            {c.isActive && c.isSellerMember ? (
+              <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>{t('customersPage.detail.runsStore')}</div>
+            ) : c.isActive ? (
               <button className="btn-secondary" disabled={busy || reason.trim().length < 3} onClick={() => run(() => deactivateAdminCustomer(id, reason.trim()), 'customersPage.toast.deactivated')}>
                 {t('customersPage.detail.deactivate')}
               </button>

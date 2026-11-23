@@ -210,6 +210,8 @@ sellerOrderSchema.index({ customer: 1, createdAt: -1 });
 sellerOrderSchema.index({ order: 1 });
 // Seller → Performance aggregations over a date range.
 sellerOrderSchema.index({ seller: 1, createdAt: -1 });
+// Nightly stats: which parcels changed recently (late cancellations/returns).
+sellerOrderSchema.index({ updatedAt: -1 });
 // The auto-cancel sweep's own query.
 sellerOrderSchema.index({ status: 1, autoCancelAt: 1 });
 // The "not yet recorded in POS" sweep and the Seller Orders filter of

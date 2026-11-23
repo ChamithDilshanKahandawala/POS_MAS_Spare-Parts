@@ -3,7 +3,7 @@ const User = require('../models/User');
 const SellerMember = require('../models/SellerMember');
 const { verifyOtpCode } = require('../services/otpCode');
 const { issueOtp } = require('../services/otpDelivery');
-const { queueMessage, toE164 } = require('../services/messaging');
+const { queueMessageSafely, toE164 } = require('../services/messaging');
 const { verifyResetToken, sendPasswordResetLink } = require('../services/passwordReset');
 const {
   signAccessToken,
@@ -214,7 +214,7 @@ const updateMyPhone = async (req, res) => {
   user.phone = phone ? toE164(phone) : '';
   await user.save();
   if (previous !== user.phone) {
-    await queueMessage({ to: user.email, language: user.preferredLanguage, template: 'security.phone_changed', vars: { phone: user.phone ? `${user.phone.slice(0, 5)}***${user.phone.slice(-2)}` : '—' } });
+    await queueMessageSafely({ to: user.email, language: user.preferredLanguage, template: 'security.phone_changed', vars: { phone: user.phone ? `${user.phone.slice(0, 5)}***${user.phone.slice(-2)}` : '—' } });
   }
   res.json({ phone: user.phone });
 };

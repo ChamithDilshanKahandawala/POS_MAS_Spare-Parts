@@ -89,8 +89,10 @@ function planDeliveries({ template, user, email, phone }) {
   const hasSms = !!def.en.sms;
   const out = [];
   if (def.delivery === 'one') {
+    // In order of preference; sendNow stops at the first that works, so a
+    // failing SMS gateway falls back to email.
     if (smsTo && hasSms) out.push({ channel: 'sms', to: smsTo });
-    else if (email) out.push({ channel: 'email', to: email });
+    if (email) out.push({ channel: 'email', to: email });
     return out;
   }
   if (email && wantsChannel(user, def.group, 'email')) out.push({ channel: 'email', to: email });
@@ -135,6 +137,18 @@ async function queueMessage({ userId, user, to, language, template, vars = {}, s
   return created;
 }
 
+// For messages queued after the event itself has already been saved: an
+// email/SMS is secondary, so a failure to queue one is logged and must never
+// fail (or partly undo) the request that triggered it.
+async function queueMessageSafely(options) {
+  try {
+    return await queueMessage(options);
+  } catch (err) {
+    require('../utils/logger').error('message queue failed', { template: options.template, error: err.message });
+    return [];
+  }
+}
+
 // ---------- Send now (secrets) ----------
 async function sendNow({ userId, user, to, language, template, vars = {} }) {
   const def = TEMPLATES[template];
@@ -159,6 +173,7 @@ async function sendNow({ userId, user, to, language, template, vars = {} }) {
       const { id } = await provider.send({ to: delivery.to, subject: delivery.channel === 'email' ? real.subject : '', text: delivery.channel === 'sms' ? real.sms : real.text });
       await MessageOutbox.updateOne({ _id: row._id }, { $set: { status: 'sent', provider: provider.name, providerMessageId: id, sentAt: new Date() } });
       results.push({ channel: delivery.channel, ok: true });
+      if (def.delivery === 'one') break;
     } catch (err) {
       await MessageOutbox.updateOne({ _id: row._id }, { $set: { status: 'failed', provider: provider.name, lastError: String(err.message).slice(0, 500) } });
       results.push({ channel: delivery.channel, ok: false, error: err.message });
@@ -253,6 +268,6 @@ function startMessageOutboxJob() {
 }
 
 module.exports = {
-  queueMessage, sendNow, processOutbox, retryMessage, startMessageOutboxJob,
+  queueMessage, queueMessageSafely, sendNow, processOutbox, retryMessage, startMessageOutboxJob,
   setProviderForTests, testOutbox, toE164, maskRecipient, planDeliveries, MAX_ATTEMPTS,
 };

@@ -45,9 +45,15 @@ const DRAFT_FIELDS = {
   banner: ['title', 'link', 'language', 'startsAt', 'endsAt'],
 };
 
+const LOCALIZED_FIELDS = ['title', 'body', 'text'];
+
 async function saveDraftFor(block, body, user) {
   for (const field of DRAFT_FIELDS[block.kind]) {
-    if (body[field] !== undefined) block.draft[field] = body[field];
+    if (body[field] === undefined) continue;
+    // A save that sends one language must not erase the other two.
+    block.draft[field] = LOCALIZED_FIELDS.includes(field)
+      ? { ...(block.draft[field]?.toObject?.() || block.draft[field] || {}), ...body[field] }
+      : body[field];
   }
   if (body.sortOrder !== undefined && block.kind === 'banner') block.sortOrder = body.sortOrder;
   block.draftUpdatedAt = new Date();

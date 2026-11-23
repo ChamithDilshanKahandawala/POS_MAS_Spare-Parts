@@ -10,6 +10,7 @@ const sellerDailyStatsSchema = new mongoose.Schema(
     day: { type: String, required: true }, // YYYY-MM-DD, Asia/Colombo
     orders: { type: Number, default: 0 },
     cancelled: { type: Number, default: 0 },
+    returned: { type: Number, default: 0 }, // refused/returned parcels: placed but no sale
     salesCents: { type: Number, default: 0 }, // items total of orders not cancelled
     itemsSold: { type: Number, default: 0 },
     shipped: { type: Number, default: 0 },

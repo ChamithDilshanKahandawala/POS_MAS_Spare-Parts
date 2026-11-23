@@ -363,3 +363,50 @@ test('in production the console provider refuses to send instead of logging code
     console.log = log;
   }
 });
+
+// --- Review fixes ---
+
+test('when the SMS gateway fails, the login code falls back to email', async () => {
+  await User.updateOne({ email: 'customer9@test.apexora' }, { $set: { phone: '0771230000', otpLastSentAt: null } });
+  const sms = failingProvider(100);
+  setProviderForTests('sms', sms);
+  const res = await request(app).post('/api/auth/login').send({ email: 'customer9@test.apexora', password: 'TestPass123!' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(sms.calls(), 1, 'SMS was tried first');
+  assert.equal(lastSent().channel, 'email');
+  assert.ok(lastSent().text.includes(res.body.debugOtpCode));
+  await User.updateOne({ email: 'customer9@test.apexora' }, { $set: { phone: '' } });
+});
+
+test('a step-up code right after a login code is not blocked by the login cooldown', async () => {
+  process.env.OTP_RESEND_COOLDOWN_SECONDS = '60';
+  await User.updateOne({ _id: ownerUser._id }, { $set: { otpLastSentAt: null, stepUpLastSentAt: null, otpSendCount: 0, otpSendDay: null } });
+  assert.equal((await request(app).post('/api/auth/login').send({ email: 'owner9@test.apexora', password: 'TestPass123!' })).status, 200);
+  const stepUp = await request(app).post('/api/admin/step-up').set('Authorization', `Bearer ${tokens.owner}`).send({ password: 'TestPass123!' });
+  assert.equal(stepUp.status, 200, JSON.stringify(stepUp.body));
+  const again = await request(app).post('/api/admin/step-up').set('Authorization', `Bearer ${tokens.owner}`).send({ password: 'TestPass123!' });
+  assert.equal(again.status, 429, 'a second step-up code inside the cooldown is still refused');
+});
+
+test('a delivered parcel posts its ledger entries even if queueing the email fails', async () => {
+  const placed = await placeOrder();
+  const soId = placed.sellerOrders[0]._id;
+  const act = (body) => request(app).post(`/api/seller/orders/${soId}/transition`)
+    .set('Authorization', `Bearer ${tokens.seller}`).set('X-Seller-Id', seller._id.toString()).send(body);
+  for (const body of [{ action: 'confirm' }, { action: 'pack' }, { action: 'ship', courier: 'Transexpress', trackingNumber: `TX9-${Date.now()}` }]) {
+    assert.equal((await act(body)).status, 200);
+  }
+  const original = MessageOutbox.create;
+  const log = console.error;
+  MessageOutbox.create = async () => { throw new Error('outbox unavailable'); };
+  console.error = () => {};
+  try {
+    const delivered = await act({ action: 'deliver' });
+    assert.equal(delivered.status, 200, 'the delivery itself succeeds');
+  } finally {
+    MessageOutbox.create = original;
+    console.error = log;
+  }
+  const LedgerEntry = require('../models/LedgerEntry');
+  assert.ok(await LedgerEntry.exists({ sellerOrder: soId, type: 'sale' }), 'sale was posted to the ledger');
+});

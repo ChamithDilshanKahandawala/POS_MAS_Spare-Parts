@@ -75,12 +75,13 @@ const getCustomer = async (req, res) => {
     .select('name email phone preferredLanguage isActive deactivatedAt deactivationReason createdAt addresses').lean();
   if (!user) return res.status(404).json({ message: 'Customer not found' });
 
-  const [orders, parcels, returns, orderTotals, isSellerMember] = await Promise.all([
+  const [orders, parcels, returns, orderTotals, isSellerMember, returnCount] = await Promise.all([
     Order.find({ customer: user._id }).sort({ createdAt: -1 }).limit(20).select('orderNumber grandTotalCents createdAt sellerOrders').lean(),
     SellerOrder.find({ customer: user._id }).sort({ createdAt: -1 }).limit(100).select('order orderNumber status seller').populate('seller', 'name').lean(),
     ReturnRequest.find({ customer: user._id }).sort({ createdAt: -1 }).limit(20).select('requestNumber orderNumber status reason refundItemsCents createdAt').lean(),
     Order.aggregate([{ $match: { customer: user._id } }, { $group: { _id: null, count: { $sum: 1 }, totalCents: { $sum: '$grandTotalCents' } } }]),
     SellerMember.exists({ user: user._id, status: 'active' }),
+    ReturnRequest.countDocuments({ customer: user._id }),
   ]);
   const parcelsByOrder = {};
   for (const p of parcels) (parcelsByOrder[String(p.order)] ||= []).push({ orderNumber: p.orderNumber, status: p.status, seller: p.seller?.name || '' });
@@ -91,7 +92,7 @@ const getCustomer = async (req, res) => {
       isSellerMember: !!isSellerMember,
       addresses: (user.addresses || []).map((a) => ({ _id: a._id, label: a.label, line1: maskLine(a.line1), city: a.city, district: a.district, phone: maskPhone(a.phone), isDefault: a.isDefault })),
     },
-    stats: { orderCount: orderTotals[0]?.count || 0, totalCents: orderTotals[0]?.totalCents || 0, returnCount: returns.length },
+    stats: { orderCount: orderTotals[0]?.count || 0, totalCents: orderTotals[0]?.totalCents || 0, returnCount },
     orders: orders.map((o) => ({ _id: o._id, orderNumber: o.orderNumber, grandTotalCents: o.grandTotalCents, createdAt: o.createdAt, parcels: parcelsByOrder[String(o._id)] || [] })),
     returns,
   });
@@ -103,6 +104,11 @@ const deactivateCustomer = async (req, res) => {
   const user = await findCustomer(req.params.id);
   if (!user) return res.status(404).json({ message: 'Customer not found' });
   if (!user.isActive) return res.status(409).json({ message: 'This account is already deactivated' });
+  // Deactivating the account would also lock this person out of Seller
+  // Center and stall their store's orders; stores are handled in Sellers.
+  if (await SellerMember.exists({ user: user._id, status: 'active' })) {
+    return res.status(409).json({ message: 'This person also runs a store. Suspend the store from Admin → Sellers instead, or remove them from the store first.' });
+  }
 
   user.isActive = false;
   user.deactivatedAt = new Date();

@@ -869,7 +869,8 @@
       "reactivate": "Reactivate account",
       "deactivateHint": "Deactivating signs the customer out everywhere and blocks login until reactivated.",
       "sendReset": "Email a password reset link",
-      "sendResetHint": "Staff never see or set passwords. The customer chooses a new one from the link."
+      "sendResetHint": "Staff never see or set passwords. The customer chooses a new one from the link.",
+      "runsStore": "This person also runs a store. To stop them, suspend the store from Sellers or remove them from the store first."
     },
     "toast": {
       "deactivated": "Account deactivated",
