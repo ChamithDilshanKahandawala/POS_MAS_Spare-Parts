@@ -10,11 +10,23 @@ const { getPlatformSettings } = require('../services/platformSettings');
 const { placeOrder } = require('../services/orderCreation');
 const { consume } = require('../services/stockReservation');
 const { postDeliveryLedgerEntries } = require('../services/ledger');
+const { runSweep: runLedgerMaturitySweep } = require('../services/ledgerMaturity');
 
 const DEMO_CATEGORY_SLUG = 'vehicle-parts-bike';
 const DEMO_COMMISSION_BPS = 1000; // 10%
 const DEMO_PRICE_CENTS = 250000; // Rs. 2,500
 const DEMO_SKU = 'SEED-COMMISSION-1';
+// A valid payout hold: the app refuses anything below the longest active
+// return window (7 days for the seeded categories), and the schema default
+// (3) is below it, which blocks saving Admin → Settings.
+const DEV_PAYOUT_HOLD_DAYS = 7;
+
+async function setDevPayoutHold() {
+  const settings = await getPlatformSettings();
+  settings.payoutHoldDays = DEV_PAYOUT_HOLD_DAYS;
+  await settings.save();
+  return DEV_PAYOUT_HOLD_DAYS;
+}
 
 async function seedCommissionDemo({ seller, customer }) {
   const category = await Category.findOneAndUpdate(
@@ -57,15 +69,20 @@ async function seedCommissionDemo({ seller, customer }) {
     sellerOrder.statusHistory.push({ from, to, by: null, reason: 'dev seed', at: new Date() });
     from = to;
   }
-  const now = new Date();
-  Object.assign(sellerOrder, { status: 'delivered', confirmedAt: now, packedAt: now, shippedAt: now, deliveredAt: now, courier: 'Transexpress', trackingNumber: DEMO_SKU });
+  // Back-dated past the payout hold and COD marked collected (dev seed
+  // only), so the existing maturity job makes it payable straight away and
+  // payouts can be tested without lowering the hold.
+  const holdDays = (await getPlatformSettings()).payoutHoldDays || 0;
+  const now = new Date(Date.now() - (holdDays + 1) * 24 * 60 * 60 * 1000);
+  Object.assign(sellerOrder, { status: 'delivered', confirmedAt: now, packedAt: now, shippedAt: now, deliveredAt: now, courier: 'Transexpress', trackingNumber: DEMO_SKU, codMatched: true, codMatchedAt: new Date() });
   for (const item of sellerOrder.items) {
     if (item.reservationStatus === 'active') { await consume(item.listing, item.qty); item.reservationStatus = 'consumed'; }
   }
   await sellerOrder.save();
   await postDeliveryLedgerEntries(sellerOrder._id);
+  await runLedgerMaturitySweep();
 
   return { category, listing, sellerOrder, expectedCommissionCents: Math.round((DEMO_PRICE_CENTS * DEMO_COMMISSION_BPS) / 10000) };
 }
 
-module.exports = { seedCommissionDemo, DEMO_CATEGORY_SLUG, DEMO_COMMISSION_BPS, DEMO_PRICE_CENTS };
+module.exports = { seedCommissionDemo, setDevPayoutHold, DEMO_CATEGORY_SLUG, DEMO_COMMISSION_BPS, DEMO_PRICE_CENTS, DEV_PAYOUT_HOLD_DAYS };
