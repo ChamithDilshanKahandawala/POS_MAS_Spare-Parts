@@ -1,6 +1,7 @@
 import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
 import { useTranslation } from 'react-i18next';
+import NoConsoleAccess from './NoConsoleAccess';
 
 // Convenience only, as the task spec says — every one of these checks is
 // re-done for real by the backend (requireAuth/requirePlatform/
@@ -9,9 +10,12 @@ import { useTranslation } from 'react-i18next';
 
 export function RequireAuth() {
   const { t } = useTranslation();
-  const { user, loading } = useAuth();
+  const { user, loading, isPlatform, isSeller, isViewAs } = useAuth();
   if (loading) return <div style={{ padding: 40 }}>{t('loading')}</div>;
   if (!user) return <Navigate to="/login" replace />;
+  // Signed in, but neither platform staff nor a store member (e.g. a
+  // storefront customer): explain instead of showing an empty console.
+  if (!isPlatform && !isSeller && !isViewAs) return <NoConsoleAccess />;
   return <Outlet />;
 }
 
