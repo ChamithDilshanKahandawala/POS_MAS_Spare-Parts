@@ -14,6 +14,9 @@
 //   2. ledger entries whose seller no longer exists
 //   3. payouts whose stored net total differs from the sum of their linked entries
 //   4. the payout hold setting: current value and whether it is valid
+//   5. payouts debited more than once (more than one 'payout' ledger entry —
+//      e.g. an old-style draft run approved by code without the fix) and
+//      paid payouts with no 'payout' ledger entry at all
 // Exit code 0 = no problems, 1 = problems found, 2 = could not run.
 const path = require('path');
 const dotenv = require('dotenv');
@@ -53,6 +56,27 @@ async function checkPayoutIntegrity() {
     }
   }
 
+  // 5. one settlement debit per payout: a 'paid' payout (and an internal
+  // settlement once its run is approved) has exactly one 'payout' entry
+  const debitRows = await LedgerEntry.aggregate([
+    { $match: { type: 'payout' } },
+    { $group: { _id: '$payout', n: { $sum: 1 }, sumCents: { $sum: '$amountCents' } } },
+  ]);
+  const debitsByPayout = new Map(debitRows.map((r) => [String(r._id), r]));
+  const duplicateSettlements = [];
+  for (const r of debitRows) {
+    if (r._id && r.n > 1) {
+      const p = await Payout.findById(r._id).select('seller status netCents').lean();
+      duplicateSettlements.push({ payout: String(r._id), seller: p ? String(p.seller) : null, status: p?.status || 'missing', netCents: p?.netCents ?? null, payoutEntries: r.n, debitedCents: r.sumCents, extraDebitCents: p ? r.sumCents + p.netCents : null });
+    }
+  }
+  const paidPayouts = await Payout.find({ status: 'paid' }).select('_id seller status netCents').lean();
+  for (const p of paidPayouts) {
+    if (!debitsByPayout.has(String(p._id))) {
+      duplicateSettlements.push({ payout: String(p._id), seller: String(p.seller), status: p.status, netCents: p.netCents, payoutEntries: 0, debitedCents: 0, extraDebitCents: p.netCents });
+    }
+  }
+
   // 4. payout hold (read straight from the document: getPlatformSettings() could create it)
   const stored = await PlatformSettings.findById('platform-settings').select('payoutHoldDays').lean();
   const holdDays = stored && typeof stored.payoutHoldDays === 'number' ? stored.payoutHoldDays : 3; // schema default
@@ -67,8 +91,9 @@ async function checkPayoutIntegrity() {
     paidWithoutPayout: paidWithoutPayout.map((e) => ({ entry: String(e._id), seller: String(e.seller), type: e.type, amountCents: e.amountCents, payout: e.payout ? String(e.payout) : null })),
     orphanEntries: orphanEntries.map((e) => ({ entry: String(e._id), seller: String(e.seller), type: e.type, status: e.status, amountCents: e.amountCents })),
     totalMismatches,
+    duplicateSettlements,
     payoutHold,
-    ok: !paidWithoutPayout.length && !orphanEntries.length && !totalMismatches.length && holdValid,
+    ok: !paidWithoutPayout.length && !orphanEntries.length && !totalMismatches.length && !duplicateSettlements.length && holdValid,
   };
 }
 
@@ -81,6 +106,7 @@ function printReport(r) {
   section('1. ledger entries marked paid with no payout/settlement record', r.paidWithoutPayout);
   section('2. ledger entries whose seller no longer exists', r.orphanEntries);
   section('3. payouts whose total does not match their linked entries', r.totalMismatches);
+  section('5. payouts with no settlement debit or more than one (extraDebitCents < 0 = debited too much)', r.duplicateSettlements);
   const h = r.payoutHold;
   console.log(`\n${h.valid ? '✅' : '❌'} 4. payout hold: ${h.value} day(s)${h.stored ? '' : ' (not stored — schema default)'}; minimum allowed: ${h.minimumDays}; ${h.valid ? 'valid' : `NOT valid — ${h.note}`}`);
   console.log(`\n${r.ok ? 'No problems found.' : 'Problems found (see above).'}`);
