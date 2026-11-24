@@ -774,3 +774,29 @@ test('creating a run with an orphaned payable entry succeeds, skips it, reports 
   assert.equal(review.body.run.skipped[0].entries.length, 1);
   await LedgerEntry.deleteOne({ _id: orphan._id });
 });
+
+// --- Refunded returns in a payout (found by scripts/check-payout-integrity.js:
+// return entries were claimed and marked paid but left out of the payout total) ---
+
+test('a payout counts refunded-return entries: net equals the sum of every claimed entry', async () => {
+  const so = await payableOrder(tokens.bOwner, sellerB._id, listingB._id);
+  const base = { seller: sellerB._id, sellerOrder: so._id, status: 'payable', availableAt: new Date(Date.now() - 1000) };
+  await LedgerEntry.create([
+    { ...base, type: 'return_refund', amountCents: -50000, reason: 'QA return refunded' },
+    { ...base, type: 'return_commission_reversal', amountCents: 1250, reason: 'QA commission reversed' },
+    { ...base, type: 'return_shipping', amountCents: -10000, reason: 'QA return shipping' },
+  ]);
+  const payable = await LedgerEntry.find({ seller: sellerB._id, status: 'payable' }).lean();
+  const expected = payable.reduce((n, e) => n + e.amountCents, 0);
+
+  const run = await generateDraftRun({ now: weeksAhead(330) });
+  const p = await Payout.findOne({ payoutRun: run._id, seller: sellerB._id }).lean();
+  assert.ok(p, 'seller B is in the run (balance above the minimum)');
+  const claimed = await LedgerEntry.find({ _id: { $in: p.entries } }).lean();
+  assert.equal(claimed.length, payable.length);
+  assert.equal(p.netCents, expected, 'net = sum of every claimed entry');
+  assert.equal(p.netCents, p.grossSalesCents + p.commissionCents + p.chargesCents + p.adjustmentsCents);
+  assert.ok(claimed.some((e) => e.type === 'return_refund'));
+  const { checkPayoutIntegrity } = require('../scripts/check-payout-integrity');
+  assert.equal((await checkPayoutIntegrity()).totalMismatches.filter((m) => m.payout === String(p._id)).length, 0);
+});

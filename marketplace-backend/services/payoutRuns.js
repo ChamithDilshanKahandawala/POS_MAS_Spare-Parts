@@ -47,11 +47,15 @@ function emptyTotals() {
   return { grossSalesCents: 0, commissionCents: 0, chargesCents: 0, adjustmentsCents: 0 };
 }
 
+// Every claimed entry must count toward the payout, or the payout's net
+// differs from what its entries add up to (QA: refunded returns were
+// claimed and marked paid without being deducted). Return entries count
+// against the line they reverse; anything else lands in adjustments.
 function addEntryToTotals(totals, entry) {
-  if (entry.type === 'sale') totals.grossSalesCents += entry.amountCents;
-  else if (entry.type === 'commission') totals.commissionCents += entry.amountCents;
-  else if (entry.type === 'refused_parcel_charge' || entry.type === 'delivery_fee_seller') totals.chargesCents += entry.amountCents;
-  else if (entry.type === 'adjustment') totals.adjustmentsCents += entry.amountCents;
+  if (entry.type === 'sale' || entry.type === 'return_refund') totals.grossSalesCents += entry.amountCents;
+  else if (entry.type === 'commission' || entry.type === 'return_commission_reversal') totals.commissionCents += entry.amountCents;
+  else if (entry.type === 'refused_parcel_charge' || entry.type === 'delivery_fee_seller' || entry.type === 'return_shipping') totals.chargesCents += entry.amountCents;
+  else totals.adjustmentsCents += entry.amountCents;
   return totals;
 }
 
