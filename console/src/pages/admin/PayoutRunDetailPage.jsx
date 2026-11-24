@@ -150,7 +150,7 @@ export default function PayoutRunDetailPage() {
                 <td style={{ fontWeight: 800 }}>{formatLKR(p.netCents)}</td>
                 <td><span className={`badge ${STATUS_BADGE[p.status]}`}>{t(`finance.payoutStatus.${p.status}`)}</span></td>
                 <td style={{ textAlign: 'right', display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                  {isDraft && p.status !== 'blocked' && p.status !== 'settled_internally' && (
+                  {isDraft && p.status !== 'blocked' && (
                     <button className="btn-secondary" style={{ padding: '6px 10px', fontSize: '12px' }} onClick={() => removeSeller(p.seller?._id)}>
                       <X size={12} /> {t('finance.payoutRunDetail.remove')}
                     </button>
