@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { getSettings, updateSettings } from '../../api/services';
 import { useAuth } from '../../context/useAuth';
 import TagInput from '../../components/TagInput';
+import AdminStepUpModal from '../../components/AdminStepUpModal';
 
 const DAY_KEYS = ['0', '1', '2', '3', '4', '5', '6'];
 // Milestone 6 Part B — same 25-district list as marketplace-backend/
@@ -22,6 +23,7 @@ export default function SettingsPage() {
   const [form, setForm] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [stepUpOpen, setStepUpOpen] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -67,6 +69,9 @@ export default function SettingsPage() {
       setForm(data.settings);
       toast.success(t('settings.saved'));
     } catch (err) {
+      // 403 here means the owner's step-up is missing or older than 5
+      // minutes — ask for password + code, then save again.
+      if (err.response?.status === 403) { setStepUpOpen(true); return; }
       toast.error(err.response?.data?.message || t('common:error.generic'));
     } finally {
       setSaving(false);
@@ -223,6 +228,7 @@ export default function SettingsPage() {
           </button>
         )}
       </div>
+      <AdminStepUpModal open={stepUpOpen} onClose={() => setStepUpOpen(false)} title={t('settings.save')} onConfirmed={() => { setStepUpOpen(false); save(); }} />
     </div>
   );
 }

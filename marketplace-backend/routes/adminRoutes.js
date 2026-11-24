@@ -570,6 +570,9 @@ router.patch(
   '/settings',
   requireAuth,
   requirePlatform(OWNER_ONLY),
+  // Ordering on/off, delivery rates and payout rules move money — same
+  // fresh password + OTP step-up as adjustments and payout approval.
+  requireFreshStepUp,
   validate({ body: updateSettingsBodySchema }),
   asyncHandler(updateSettings)
 );
