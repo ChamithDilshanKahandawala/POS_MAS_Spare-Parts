@@ -2,7 +2,7 @@ const express = require('express');
 const { z } = require('zod');
 const router = express.Router();
 
-const { register, forgotPassword, resetPassword, login, verifyOtp, refresh, logout, getMe, updateMyPhone } = require('../controllers/authController');
+const { register, forgotPassword, resetPassword, login, resendOtp, verifyOtp, refresh, logout, getMe, updateMyPhone } = require('../controllers/authController');
 const { requireAuth } = require('../middleware/authMiddleware');
 const { authLimiter } = require('../middleware/rateLimiter');
 const { validate } = require('../middleware/validate');
@@ -14,6 +14,10 @@ const asyncHandler = require('../middleware/asyncHandler');
 const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   password: z.string().min(1),
+}).strict();
+
+const resendOtpSchema = z.object({
+  userId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid userId'),
 }).strict();
 
 const verifyOtpSchema = z.object({
@@ -51,6 +55,7 @@ router.post('/register', authLimiter, validate({ body: registerSchema }), asyncH
 router.post('/forgot-password', authLimiter, validate({ body: forgotPasswordSchema }), asyncHandler(forgotPassword));
 router.post('/reset-password', authLimiter, validate({ body: resetPasswordSchema }), asyncHandler(resetPassword));
 router.post('/login', authLimiter, validate({ body: loginSchema }), asyncHandler(login));
+router.post('/resend-otp', authLimiter, validate({ body: resendOtpSchema }), asyncHandler(resendOtp));
 router.post('/verify-otp', authLimiter, validate({ body: verifyOtpSchema }), asyncHandler(verifyOtp));
 router.post('/refresh', authLimiter, validate({ body: refreshSchema }), asyncHandler(refresh));
 router.post('/logout', requireAuth, asyncHandler(logout));

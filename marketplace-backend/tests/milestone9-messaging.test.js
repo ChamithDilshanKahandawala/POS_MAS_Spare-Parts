@@ -157,6 +157,31 @@ test('a second code within the cooldown is refused with 429', async () => {
   assert.match(second.body.message, /wait \d+ seconds/);
 });
 
+test('resend code: refused within the cooldown, works after it, the new code replaces the old one, and needs a pending login', async () => {
+  process.env.OTP_RESEND_COOLDOWN_SECONDS = '60';
+  const u = await User.findOne({ email: 'seller9@test.apexora' });
+  await User.updateOne({ _id: u._id }, { $set: { otpLastSentAt: null, otpSendCount: 0, otpCodeHash: null, otpExpiresAt: null } });
+
+  const noLogin = await request(app).post('/api/auth/resend-otp').send({ userId: String(u._id) });
+  assert.equal(noLogin.status, 400, 'no pending login → no code');
+
+  const login = await request(app).post('/api/auth/login').send({ email: 'seller9@test.apexora', password: 'TestPass123!' });
+  assert.equal(login.status, 200);
+  const tooSoon = await request(app).post('/api/auth/resend-otp').send({ userId: login.body.userId });
+  assert.equal(tooSoon.status, 429);
+  assert.match(tooSoon.body.message, /wait \d+ seconds/);
+
+  await User.updateOne({ _id: u._id }, { $set: { otpLastSentAt: new Date(Date.now() - 61 * 1000) } });
+  const resent = await request(app).post('/api/auth/resend-otp').send({ userId: login.body.userId });
+  assert.equal(resent.status, 200);
+  assert.notEqual(resent.body.debugOtpCode, undefined);
+
+  const oldCode = await request(app).post('/api/auth/verify-otp').send({ userId: login.body.userId, code: login.body.debugOtpCode === resent.body.debugOtpCode ? '000000' : login.body.debugOtpCode });
+  assert.equal(oldCode.status, 401, 'the earlier code no longer works');
+  const ok = await request(app).post('/api/auth/verify-otp').send({ userId: login.body.userId, code: resent.body.debugOtpCode });
+  assert.equal(ok.status, 200);
+});
+
 test('the daily cap is shared by login and step-up codes', async () => {
   await User.updateOne({ _id: ownerUser._id }, { $set: { otpSendCount: 0, otpSendDay: null } });
   process.env.OTP_DAILY_LIMIT = '2';

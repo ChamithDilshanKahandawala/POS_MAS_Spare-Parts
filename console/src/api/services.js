@@ -2,6 +2,7 @@ import api from './axios';
 
 export const login = (email, password) => api.post('/auth/login', { email, password });
 export const verifyOtp = (userId, code) => api.post('/auth/verify-otp', { userId, code });
+export const resendOtp = (userId) => api.post('/auth/resend-otp', { userId });
 export const logout = () => api.post('/auth/logout');
 export const getMe = () => api.get('/auth/me');
 

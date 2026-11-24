@@ -110,6 +110,22 @@ const login = async (req, res) => {
   res.json(response);
 };
 
+// POST /api/auth/resend-otp — "Resend code" on the OTP screen. Only while a
+// password-checked login is still waiting for its code (so it can't be used
+// to send codes to an account without its password). Same one-minute
+// cooldown and daily cap as login (services/otpDelivery.js); the new code
+// replaces the old one.
+const resendOtp = async (req, res) => {
+  const user = await User.findById(req.body.userId);
+  if (!user || !user.isActive || !user.otpCodeHash || !user.otpExpiresAt || user.otpExpiresAt < new Date()) {
+    return res.status(400).json({ message: 'Please log in again to get a new code.' });
+  }
+  const code = await issueOtp(user, 'login');
+  const response = { message: 'OTP sent' };
+  if (process.env.NODE_ENV === 'test') response.debugOtpCode = code; // same test-only echo as login
+  res.json(response);
+};
+
 // Step 2 of 2: verify the OTP, then issue the real session (access +
 // refresh tokens).
 const verifyOtp = async (req, res) => {
@@ -219,4 +235,4 @@ const updateMyPhone = async (req, res) => {
   res.json({ phone: user.phone });
 };
 
-module.exports = { register, forgotPassword, resetPassword, login, verifyOtp, refresh, logout, getMe, updateMyPhone };
+module.exports = { register, forgotPassword, resetPassword, login, resendOtp, verifyOtp, refresh, logout, getMe, updateMyPhone };
