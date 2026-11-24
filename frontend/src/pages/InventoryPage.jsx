@@ -64,9 +64,8 @@ export default function InventoryPage() {
       // buying prices. An admin seeing that means the session is no longer
       // valid: send them to log in again instead of showing a broken page.
       if (isAdmin && data.products?.length && data.products.every((p) => p.buying_price === undefined)) {
-        toast.error('Your session has expired — please log in again');
         logout();
-        window.location.href = '/login';
+        window.location.href = '/login?reason=expired'; // the login page shows why
         return;
       }
       setProducts(data.products || []);

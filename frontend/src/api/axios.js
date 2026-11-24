@@ -20,7 +20,7 @@ api.interceptors.response.use(
   (err) => {
     if (err.response?.status === 401 && !err.config?.url?.includes('/auth/login')) {
       localStorage.removeItem('posUser');
-      window.location.href = '/login';
+      window.location.href = '/login?reason=expired'; // the login page shows why
     }
     return Promise.reject(err);
   }

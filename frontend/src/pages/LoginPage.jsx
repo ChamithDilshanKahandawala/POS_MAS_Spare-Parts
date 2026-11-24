@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom'; // 👈 Link import kala
+import { useNavigate, Link, useSearchParams } from 'react-router-dom'; // 👈 Link import kala
 import { useAuth } from '../context/AuthContext';
 import { Eye, EyeOff, UserPlus } from 'lucide-react'; // 👈 UserPlus icon eka add kala
 import toast from 'react-hot-toast';
@@ -10,6 +10,10 @@ export default function LoginPage() {
   const [showPass, setShowPass] = useState(false);
   const { login, loading } = useAuth();
   const navigate = useNavigate();
+  // Pages that find the session expired send the user here with
+  // ?reason=expired (a toast would be lost in the full-page redirect).
+  const [searchParams] = useSearchParams();
+  const sessionExpired = searchParams.get('reason') === 'expired';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -60,6 +64,11 @@ export default function LoginPage() {
           <h2 style={{ fontSize: '18px', fontWeight: 700, marginBottom: '24px', color: 'var(--text-primary)' }}>
             Sign In
           </h2>
+          {sessionExpired && (
+            <div role="alert" style={{ marginBottom: '16px', padding: '10px 12px', borderRadius: '8px', fontSize: '13px', background: 'rgba(239, 68, 68, 0.1)', color: '#b91c1c', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
+              Your session expired. Please log in again.
+            </div>
+          )}
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px', letterSpacing: '0.5px' }}>
