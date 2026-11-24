@@ -14,6 +14,15 @@ const VIEWPORTS = {
   desktop: { width: 1440, height: 900 },
 };
 
+// Product photos come from the API (another origin): check they really
+// render, not just that the <img> exists (QA 7.1/7.3 — they were blocked by
+// Cross-Origin-Resource-Policy).
+async function expectPhotoLoaded(page) {
+  const photo = page.locator('img[src*="/api/public/media/"]').first();
+  await expect(photo).toBeVisible();
+  await expect.poll(() => photo.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+}
+
 async function expectNoHorizontalOverflow(page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, 'page should not overflow horizontally').toBeLessThanOrEqual(1);
@@ -36,6 +45,7 @@ for (const [vpName, viewport] of Object.entries(VIEWPORTS)) {
       await page.goto('/');
       await expect(page.getByRole('heading', { name: /shop by vehicle/i })).toBeVisible();
       await expect(page.getByText('Bajaj RE Brake Shoe Set')).toBeVisible();
+      await expectPhotoLoaded(page);
       await expectNoHorizontalOverflow(page);
       await page.screenshot({ path: `tests-e2e/screenshots/${vpName}-home.png`, fullPage: true });
     });
@@ -68,6 +78,7 @@ for (const [vpName, viewport] of Object.entries(VIEWPORTS)) {
       await page.goto('/search?q=Brake+Shoe');
       await page.getByText('Bajaj RE Brake Shoe Set').click();
       await expect(page.getByRole('heading', { name: 'Bajaj RE Brake Shoe Set' })).toBeVisible();
+      await expectPhotoLoaded(page);
       await expectNoHorizontalOverflow(page);
       await page.screenshot({ path: `tests-e2e/screenshots/${vpName}-product-no-vehicle.png`, fullPage: true });
 

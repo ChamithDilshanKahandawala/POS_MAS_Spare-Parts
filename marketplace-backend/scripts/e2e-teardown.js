@@ -6,6 +6,7 @@ const path = require('path');
 const mongoose = require('mongoose');
 const connectDB = require('../config/db');
 const Listing = require('../models/Listing');
+const Media = require('../models/Media');
 const User = require('../models/User');
 const Seller = require('../models/Seller');
 const SellerMember = require('../models/SellerMember');
@@ -44,6 +45,10 @@ async function main() {
     await Order.deleteMany({ customer: customer._id });
   }
 
+  const e2eListings = await Listing.find({ sku: { $regex: '^E2ETEST-' } }).select('_id').lean();
+  const e2eMedia = await Media.find({ listing: { $in: e2eListings.map((l) => l._id) } }).lean();
+  await Promise.all(e2eMedia.flatMap((m) => Object.values(m.variants || {}).flatMap((v) => [v.webp, v.jpg])).map((f) => deleteFile(f).catch(() => {})));
+  await Media.deleteMany({ _id: { $in: e2eMedia.map((m) => m._id) } });
   await Listing.deleteMany({ sku: { $regex: '^E2ETEST-' } });
   await User.deleteOne({ email: 'e2e-customer@test.apexora' });
 

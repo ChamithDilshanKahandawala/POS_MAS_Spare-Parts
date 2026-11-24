@@ -24,6 +24,10 @@ const User = require('../models/User');
 const PlatformSettings = require('../models/PlatformSettings');
 const { signAccessToken } = require('../services/tokens');
 const { getPlatformSettings } = require('../services/platformSettings');
+const sharp = require('sharp');
+const Media = require('../models/Media');
+const { processListingImage } = require('../services/listingImageProcessing');
+const { saveFile } = require('../services/storage');
 
 const SKU_PREFIX = 'E2ETEST-';
 const SELLER2_SLUG = 'e2e-test-seller-2';
@@ -57,6 +61,19 @@ async function main() {
       sku: `${SKU_PREFIX}B`, publishedAt: new Date(),
     },
   ]);
+
+  // One real photo on listing A, stored the same way the seller upload
+  // route stores it — the specs check that product photos actually load
+  // on the storefront (a different origin from the API).
+  const photo = await processListingImage(await sharp({ create: { width: 800, height: 800, channels: 3, background: { r: 176, g: 141, b: 87 } } }).jpeg().toBuffer());
+  const variants = {};
+  for (const size of ['thumb', 'medium', 'large']) {
+    const [webp, jpg] = await Promise.all([saveFile(photo[size].webp, 'webp', 'listing-media'), saveFile(photo[size].jpg, 'jpg', 'listing-media')]);
+    variants[size] = { webp, jpg };
+  }
+  const media = await Media.create({ seller: seller._id, listing: listingA._id, variants, width: photo.width, height: photo.height });
+  listingA.images = [media._id];
+  await listingA.save();
 
   // --- Milestone 6: a second, independent seller — a multi-seller cart
   // needs two real sellers, and "seller confirms/packs/ships" needs a

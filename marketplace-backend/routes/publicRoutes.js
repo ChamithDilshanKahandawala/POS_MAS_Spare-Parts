@@ -24,6 +24,17 @@ const applicationLimiter = rateLimit({
   message: { message: 'Too many applications submitted from this address. Please try again later.' },
 });
 
+// Public images (listing photos, store logo/banner, content banners) are
+// shown by the storefront, which runs on a different origin from the API
+// (localhost:5174 vs :5002 in dev, apexora.lk vs api.apexora.lk in
+// production). helmet()'s default Cross-Origin-Resource-Policy:
+// same-origin makes browsers refuse them, so only these routes opt in to
+// cross-origin; every other API response keeps helmet's defaults.
+const allowCrossOriginImage = (req, res, next) => {
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  next();
+};
+
 const inviteAcceptLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
@@ -82,7 +93,7 @@ router.post(
 // --- Settings (Milestone 6 Part A) ---
 router.get('/settings', asyncHandler(getPublicSettings));
 router.get('/content', asyncHandler(getPublicContent));
-router.get('/content/banners/:id/image', requireValidObjectId('id'), asyncHandler(getPublicBannerImage));
+router.get('/content/banners/:id/image', allowCrossOriginImage, requireValidObjectId('id'), asyncHandler(getPublicBannerImage));
 
 // --- Catalog (Milestone 2, public) ---
 router.get('/catalog/categories', asyncHandler(getPublicCategoryTree));
@@ -121,6 +132,7 @@ router.get('/listings/:id', requireValidObjectId('id'), asyncHandler(getPublicLi
 router.get('/listings/:id/related', requireValidObjectId('id'), asyncHandler(getRelatedListings));
 router.get(
   '/media/:id/:size/:format',
+  allowCrossOriginImage,
   requireValidObjectId('id'),
   validate({ params: publicMediaParamsSchema }),
   asyncHandler(getPublicMediaVariant)
@@ -128,7 +140,7 @@ router.get(
 
 // --- Store page (Milestone 5) ---
 router.get('/stores/:slug', validate({ params: storeSlugParamsSchema }), asyncHandler(getStorePage));
-router.get('/stores/:slug/logo', validate({ params: storeSlugParamsSchema }), asyncHandler(getStoreLogo));
-router.get('/stores/:slug/banner', validate({ params: storeSlugParamsSchema }), asyncHandler(getStoreBanner));
+router.get('/stores/:slug/logo', allowCrossOriginImage, validate({ params: storeSlugParamsSchema }), asyncHandler(getStoreLogo));
+router.get('/stores/:slug/banner', allowCrossOriginImage, validate({ params: storeSlugParamsSchema }), asyncHandler(getStoreBanner));
 
 module.exports = router;
