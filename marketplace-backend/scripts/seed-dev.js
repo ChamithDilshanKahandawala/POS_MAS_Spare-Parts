@@ -18,6 +18,7 @@ const Notification = require('../models/Notification');
 const { saveFile } = require('../services/storage');
 const { createInvite } = require('../services/invites');
 const { seedCatalog } = require('./seedCatalog');
+const { seedCommissionDemo } = require('./seedCommissionDemo');
 
 // Same minimal-but-real file signatures tests/milestone1a.test.js uses —
 // enough for utils/fileType.js's magic-byte check to accept them as real
@@ -211,6 +212,7 @@ async function seed() {
   ]);
 
   const { categoryCount, makeCount } = await seedCatalog();
+  const demo = await seedCommissionDemo({ seller: sellerB, customer });
 
   console.log('\n✅ Milestone 2 seed complete.');
   console.log('-----------------------------------------------------------');
@@ -222,6 +224,7 @@ async function seed() {
   console.log(`Seller B owner:        ${sellerBOwner.email}   (store: ${sellerB.name}, active, bank verified, id: ${sellerB._id})`);
   console.log(`Seller C owner:        ${sellerCOwner.email}   (store: ${sellerC.name}, suspended, id: ${sellerC._id})`);
   console.log(`Customer:               ${customer.email}`);
+  console.log(`Commission demo:        ${demo.category.slug} at ${demo.category.commissionRateBps / 100}% — delivered order ${demo.sellerOrder.orderNumber} (Partner Store), commission Rs. ${(demo.expectedCommissionCents / 100).toFixed(2)}`);
   console.log(`Pending applications:   ${applications.map((a) => a.storeName).join(', ')}`);
   console.log(`Pending staff invite:   new-staff-invite@apexora.test -> /invite/${staffInviteToken} (store: ${sellerA.name})`);
   console.log(`Catalog:                ${categoryCount} categories, ${makeCount} vehicle makes seeded (STARTER lists — see the report for review)`);
