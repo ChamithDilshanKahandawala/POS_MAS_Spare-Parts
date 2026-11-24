@@ -60,6 +60,17 @@ async function isLegacySettlement(payout, session) {
   return !!(await LedgerEntry.exists({ payout: payout._id, type: 'payout' }).session(session));
 }
 
+// Mark paid / mark failed only once the owner has approved the run (the
+// console only offers them then; the API now enforces it too).
+async function assertRunApprovedFor(payoutId, session) {
+  const payout = await Payout.findById(payoutId).select('payoutRun').session(session).lean();
+  if (!payout) return false;
+  if (!(await PayoutRun.exists({ _id: payout.payoutRun, status: 'approved' }).session(session))) {
+    throw new PayoutConflict('Approve the payout run before marking its payouts paid or failed.');
+  }
+  return true;
+}
+
 function emptyTotals() {
   return { grossSalesCents: 0, commissionCents: 0, chargesCents: 0, adjustmentsCents: 0 };
 }
@@ -214,13 +225,22 @@ async function getRunReview(runId) {
 // even called, same as every other owner-only action's step-up check).
 // Any settlement mode: every entry the payout claimed goes back to
 // 'payable' and is unlinked, so the next run picks it up; the payout is
-// removed in the same transaction. An internal settlement the old code
-// already settled keeps its record.
+// removed in the same transaction. Only a payout nobody has acted on yet
+// can be removed: one already paid or failed, or an internal settlement
+// the old code already settled, keeps its record.
+const REMOVABLE_STATUSES = ['in_payout', 'settled_internally', 'blocked'];
 
 async function removeSellerFromRun(runId, sellerId) {
   return inTransaction(async (session) => {
+    // Checked as a write inside the transaction, so an approval running at
+    // the same moment conflicts with this instead of both succeeding.
+    const stillDraft = await PayoutRun.updateOne({ _id: runId, status: 'draft' }, { $currentDate: { updatedAt: true } }, { session });
+    if (!stillDraft.matchedCount) throw new PayoutConflict('This run is already approved and locked');
     const payout = await Payout.findOne({ payoutRun: runId, seller: sellerId }).session(session);
     if (!payout) return null;
+    if (!REMOVABLE_STATUSES.includes(payout.status)) {
+      throw new PayoutConflict(`This payout is already marked ${payout.status} and can't be removed from the run.`);
+    }
     if (await isLegacySettlement(payout, session)) {
       throw new PayoutConflict('This internal settlement was already settled when the run was created (before the update). Approve the run instead of removing the seller.');
     }
@@ -296,6 +316,7 @@ async function buildBankExportRows(runId) {
 // records the actual debit, seller notified.
 async function markPaid(payoutId, { bankReference, paidDate }) {
   const payout = await inTransaction(async (session) => {
+    if (!(await assertRunApprovedFor(payoutId, session))) return null;
     const p = await Payout.findOneAndUpdate(
       { _id: payoutId, status: 'in_payout' },
       { $set: { status: 'paid', paidAt: paidDate || new Date(), paidReference: bankReference } },
@@ -335,6 +356,7 @@ async function markPaid(payoutId, { bankReference, paidDate }) {
 // didn't go through.
 async function markFailed(payoutId, { reason }) {
   const payout = await inTransaction(async (session) => {
+    if (!(await assertRunApprovedFor(payoutId, session))) return null;
     const p = await Payout.findOneAndUpdate(
       { _id: payoutId, status: 'in_payout' },
       { $set: { status: 'failed', failedAt: new Date(), failedReason: reason } },

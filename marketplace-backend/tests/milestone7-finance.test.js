@@ -12,7 +12,7 @@ const {
 const { postDeliveryLedgerEntries } = require('../services/ledger');
 const { runSweep: runLedgerMaturitySweep } = require('../services/ledgerMaturity');
 const { processRemittanceUpload } = require('../services/remittance');
-const { isoWeekKey, generateDraftRun } = require('../services/payoutRuns');
+const { isoWeekKey, generateDraftRun, approveRun } = require('../services/payoutRuns');
 
 const name = (en) => ({ en, si: '', ta: '' });
 const idemKey = () => `idem7-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -496,6 +496,7 @@ test('mark paid moves entries to paid and creates a payout entry; mark failed mo
   await LedgerEntry.updateMany({ sellerOrder: soFail._id }, { $set: { availableAt: new Date(Date.now() - 1000) } });
   await runLedgerMaturitySweep();
   const failRun = await generateDraftRun({ now: new Date(Date.now() + 1000 * 60 * 60 * 24 * 800) });
+  await approveRun(failRun._id, { approvedBy: platformOwnerUser._id }); // mark paid/failed only on an approved run
   const payoutB = await Payout.findOne({ payoutRun: failRun._id, seller: sellerB._id }).lean();
 
   const failedRes = await request(app).post(`/api/admin/finance/payouts/${payoutB._id}/mark-failed`)
@@ -711,7 +712,6 @@ test('excluding an internally-settled seller from a draft puts their entries bac
   const p2 = await Payout.findOne({ payoutRun: run2._id, seller: sellerInternal._id }).lean();
   assert.equal(p2.netCents, net);
   assert.ok(entries.every((e) => p2.entries.map(String).includes(String(e._id))));
-  const { approveRun } = require('../services/payoutRuns');
   await approveRun(run2._id, { approvedBy: platformOwnerUser._id });
   const settled = await LedgerEntry.find({ sellerOrder: so._id }).lean();
   assert.ok(settled.every((e) => e.status === 'paid' && String(e.payout) === String(p2._id)));
@@ -739,13 +739,15 @@ test('exclude a bank-transfer seller, then the next run includes them again: sam
   assert.equal(p2.entries.length, before[0].n, 'every entry exactly once');
   assert.ok((await LedgerEntry.find({ sellerOrder: so._id }).lean()).every((e) => e.status === 'in_payout' && String(e.payout) === String(p2._id)), 'this order\'s entries are claimed once, by the new payout only');
 
-  // Mark failed leaves the entries payable (unlinked) so a later run can pay them.
+  // Mark failed (on the approved run) leaves the entries payable (unlinked) so a later run can pay them.
+  await approveRun(run2._id, { approvedBy: platformOwnerUser._id });
   const failed = await request(app).post(`/api/admin/finance/payouts/${p2._id}/mark-failed`).set('Authorization', `Bearer ${tokens.platformOwner}`).send({ reason: 'QA bank rejected' });
   assert.equal(failed.status, 200);
   assert.ok((await LedgerEntry.find({ _id: { $in: p2.entries } }).lean()).every((e) => e.status === 'payable' && !e.payout));
   const run3 = await generateDraftRun({ now: weeksAhead(312) });
   const p3 = await Payout.findOne({ payoutRun: run3._id, seller: sellerB._id }).lean();
   assert.equal(p3.netCents, before[0].sum);
+  await approveRun(run3._id, { approvedBy: platformOwnerUser._id });
   const paid = await request(app).post(`/api/admin/finance/payouts/${p3._id}/mark-paid`).set('Authorization', `Bearer ${tokens.platformOwner}`).send({ bankReference: 'QA-REF-3' });
   assert.equal(paid.status, 200);
   assert.ok((await LedgerEntry.find({ _id: { $in: p3.entries } }).lean()).every((e) => e.status === 'paid' && String(e.payout) === String(p3._id)));

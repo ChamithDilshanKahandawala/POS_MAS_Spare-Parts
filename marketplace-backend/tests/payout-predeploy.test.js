@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const {
   app, request, wipeDatabase, createUser, loginFlow, Seller, LedgerEntry, Payout, PayoutRun, mongoose,
 } = require('./helpers');
-const { approveRun, removeSellerFromRun } = require('../services/payoutRuns');
+const { approveRun, removeSellerFromRun, markPaid, markFailed } = require('../services/payoutRuns');
 const { checkPayoutIntegrity } = require('../scripts/check-payout-integrity');
 
 let ownerToken;
@@ -87,6 +87,34 @@ test('excluding an internal seller from an old-style draft run is refused and ch
   const res = await request(app).delete(`/api/admin/finance/payout-runs/${run._id}/sellers/${internalSeller._id}`).set('Authorization', `Bearer ${ownerToken}`);
   assert.equal(res.status, 409);
   assert.deepEqual((await checkPayoutIntegrity()).paidWithoutPayout, []);
+});
+
+test('a payout in a draft run can\'t be marked paid or failed', async () => {
+  const { payout } = await bankPayout({ status: 'draft' });
+  await assert.rejects(markPaid(payout._id, { bankReference: 'QA-DRAFT' }), (err) => err.statusCode === 409);
+  await assert.rejects(markFailed(payout._id, { reason: 'QA' }), (err) => err.statusCode === 409);
+  assert.equal((await Payout.findById(payout._id).lean()).status, 'in_payout');
+  assert.equal(await LedgerEntry.countDocuments({ payout: payout._id, type: { $in: ['payout', 'payout_reversal'] } }), 0);
+
+  const res = await request(app).post(`/api/admin/finance/payouts/${payout._id}/mark-paid`).set('Authorization', `Bearer ${ownerToken}`).send({ bankReference: 'QA-DRAFT' });
+  assert.equal(res.status, 409);
+});
+
+test('a payout that was already paid or failed can\'t be removed from a draft run', async () => {
+  for (const status of ['paid', 'failed']) {
+    const { run, payout } = await bankPayout({ status: 'draft' });
+    await Payout.updateOne({ _id: payout._id }, { $set: { status } }); // as left by the old code's mark-paid/failed on a draft
+    await assert.rejects(removeSellerFromRun(run._id, bankSeller._id), (err) => err.statusCode === 409);
+    assert.ok(await Payout.exists({ _id: payout._id }), `${status} payout kept`);
+    await Payout.deleteOne({ _id: payout._id });
+  }
+});
+
+test('removing a seller from a run that was approved meanwhile is refused', async () => {
+  const { run, payout } = await bankPayout({ status: 'approved' });
+  await assert.rejects(removeSellerFromRun(run._id, bankSeller._id), (err) => err.statusCode === 409);
+  assert.ok(await Payout.exists({ _id: payout._id }));
+  await markFailed(payout._id, { reason: 'QA cleanup' });
 });
 
 test('the integrity check reports a settlement debited twice and a paid payout with no debit', async () => {
