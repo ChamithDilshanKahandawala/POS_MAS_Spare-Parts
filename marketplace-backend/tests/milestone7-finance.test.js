@@ -427,6 +427,7 @@ test('approving a run locks it; bank export requires step-up, is audited, and on
   const csvRes = await request(app).get(`/api/admin/finance/payout-runs/${run._id}/export.csv`).set('Authorization', `Bearer ${tokens.platformOwner}`);
   assert.equal(csvRes.status, 200);
   assert.match(csvRes.text, /1112223334/); // the FULL account number, only ever here
+  assert.match(csvRes.text, /^Seller A,/m); // store name, although Seller A has no displayName
   assert.doesNotMatch(csvRes.text, /Seller Unverified/); // blocked — never exported
   assert.doesNotMatch(csvRes.text, /Seller Internal/); // settled internally — never a bank transfer
 
@@ -631,4 +632,24 @@ test('payoutHoldDays: 0 is allowed in test/development but rejected outside it',
 
   // Leave a sane, real value behind rather than 0.
   await request(app).patch('/api/admin/settings').set('Authorization', `Bearer ${tokens.platformOwner}`).send({ payoutHoldDays: 7 });
+});
+
+test('finance shows the store name when a seller has no display name (overview and balances)', async () => {
+  // Every seller in this file was created without a displayName (schema default "").
+  const balances = await request(app).get('/api/admin/finance/sellers').set('Authorization', `Bearer ${tokens.platformOwner}`);
+  assert.equal(balances.status, 200);
+  assert.ok(balances.body.sellers.length > 0);
+  for (const row of balances.body.sellers) assert.ok(row.sellerName && row.sellerName.trim(), `blank name for seller ${row.sellerId}`);
+  assert.equal(balances.body.sellers.find((r) => String(r.sellerId) === String(sellerA._id)).sellerName, 'Seller A');
+
+  const overview = await request(app).get('/api/admin/finance/overview').set('Authorization', `Bearer ${tokens.platformOwner}`);
+  assert.equal(overview.status, 200);
+  assert.ok(overview.body.commissionBySeller.length > 0);
+  for (const row of overview.body.commissionBySeller) assert.ok(row.sellerName && row.sellerName.trim(), 'blank name in commission by seller');
+
+  await Seller.updateOne({ _id: sellerA._id }, { $set: { displayName: 'Seller A Display' } });
+  const withDisplay = await request(app).get('/api/admin/finance/sellers').set('Authorization', `Bearer ${tokens.platformOwner}`);
+  assert.equal(withDisplay.body.sellers.find((r) => String(r.sellerId) === String(sellerA._id)).sellerName, 'Seller A Display');
+  await Seller.updateOne({ _id: sellerA._id }, { $set: { displayName: '' } });
+
 });
