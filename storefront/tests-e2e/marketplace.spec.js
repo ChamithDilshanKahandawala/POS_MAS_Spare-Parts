@@ -159,3 +159,30 @@ test.describe('dark mode + language spot checks (desktop)', () => {
     await expectNoHorizontalOverflow(page);
   });
 });
+
+// QA 7.2 — the search results page has the same filters as category pages,
+// and they live in the URL so a filtered search can be shared.
+test.describe('search filters (desktop)', () => {
+  test.use({ viewport: VIEWPORTS.desktop });
+
+  test('search → apply a brand filter → URL keeps q + filter, reload restores it, Clear all keeps the search', async ({ page }) => {
+    await page.goto('/search?q=Brake+Shoe');
+    await expect(page.getByText('Bajaj RE Brake Shoe Set')).toBeVisible();
+    await expect(page.locator('#search-sort')).toBeVisible();
+
+    await page.getByRole('button', { name: /^Bajaj \(\d+\)$/ }).click();
+    await expect(page).toHaveURL(/[?&]q=Brake\+Shoe/);
+    await expect(page).toHaveURL(/[?&]brand=Bajaj/);
+    await expect(page.getByText('Bajaj RE Brake Shoe Set')).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByRole('button', { name: /^Bajaj \(\d+\)$/ })).toHaveAttribute('aria-pressed', 'true');
+
+    await page.locator('#search-sort').selectOption('price_desc');
+    await expect(page).toHaveURL(/sort=price_desc/);
+
+    await page.getByRole('button', { name: /clear all/i }).click();
+    await expect(page).toHaveURL(/\/search\?q=Brake\+Shoe$/);
+    await page.screenshot({ path: 'tests-e2e/screenshots/desktop-search-filters.png', fullPage: true });
+  });
+});
