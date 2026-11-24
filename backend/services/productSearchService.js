@@ -17,6 +17,13 @@ function toSafeInt(value, fallback, maxValue) {
   return Math.max(1, Math.min(parsed, maxValue));
 }
 
+// SKUs keep their punctuation ("DEV-TOYS-30") but normalizeSearchText()
+// turns it into spaces ("dev toys 30"), so a typed SKU must also be
+// matched against the raw query (trimmed, lower-cased).
+function toRawSkuQuery(rawQuery) {
+  return String(rawQuery || '').trim().toLowerCase();
+}
+
 function buildBaseMatch({ category, lowStock }) {
   const match = { is_active: true };
 
@@ -31,8 +38,9 @@ function buildBaseMatch({ category, lowStock }) {
   return match;
 }
 
-function buildAtlasPipeline({ query, category, lowStock, page, limit }) {
+function buildAtlasPipeline({ query, rawQuery, category, lowStock, page, limit }) {
   const searchQuery = normalizeSearchText(query);
+  const rawSku = toRawSkuQuery(rawQuery);
   const skip = (page - 1) * limit;
   const shouldClauses = [];
   const filterClauses = [{ equals: { path: 'is_active', value: true } }];
@@ -45,6 +53,7 @@ function buildAtlasPipeline({ query, category, lowStock, page, limit }) {
     const fuzzy = { maxEdits: 1, prefixLength: 2 };
     shouldClauses.push({ autocomplete: { query: searchQuery, path: 'name', fuzzy } });
     shouldClauses.push({ autocomplete: { query: searchQuery, path: 'sku_code', fuzzy } });
+    if (rawSku && rawSku !== searchQuery) shouldClauses.push({ autocomplete: { query: rawSku, path: 'sku_code', score: { boost: { value: 5 } } } });
     shouldClauses.push({ autocomplete: { query: searchQuery, path: 'barcode', fuzzy } });
     shouldClauses.push({ autocomplete: { query: searchQuery, path: 'brand', fuzzy } });
     shouldClauses.push({ autocomplete: { query: searchQuery, path: 'category', fuzzy } });
@@ -83,8 +92,10 @@ function buildAtlasPipeline({ query, category, lowStock, page, limit }) {
   return pipeline;
 }
 
-function buildFallbackPipeline({ query, category, lowStock, page, limit }) {
+function buildFallbackPipeline({ query, rawQuery, category, lowStock, page, limit }) {
   const normalizedQuery = normalizeSearchText(query);
+  const rawSku = toRawSkuQuery(rawQuery) || normalizedQuery;
+  const escapedRawSku = escapeRegex(rawSku);
   const queryTokens = tokenizeSearchText(normalizedQuery);
   const queryPrefixes = buildSearchPrefixes(queryTokens);
   const queryNGrams = buildNGrams(normalizedQuery);
@@ -126,6 +137,7 @@ function buildFallbackPipeline({ query, category, lowStock, page, limit }) {
           { search_ngrams: { $in: queryNGrams } },
           { normalizedName: { $regex: escapedQuery, $options: 'i' } },
           { normalizedSku: { $regex: escapedQuery, $options: 'i' } },
+          { normalizedSku: { $regex: escapedRawSku, $options: 'i' } },
           { normalizedBarcode: { $regex: escapedQuery, $options: 'i' } },
           { normalizedBrand: { $regex: escapedQuery, $options: 'i' } },
           { normalizedCategory: { $regex: escapedQuery, $options: 'i' } },
@@ -140,11 +152,12 @@ function buildFallbackPipeline({ query, category, lowStock, page, limit }) {
     pipeline.push({
       $addFields: {
         exactName: { $cond: [{ $eq: ['$normalizedName', normalizedQuery] }, 140, 0] },
-        exactSku: { $cond: [{ $eq: ['$normalizedSku', normalizedQuery] }, 200, 0] },
+        exactSku: { $cond: [{ $or: [{ $eq: ['$normalizedSku', normalizedQuery] }, { $eq: ['$normalizedSku', rawSku] }] }, 200, 0] },
         exactBarcode: { $cond: [{ $eq: ['$normalizedBarcode', normalizedQuery] }, 180, 0] },
         exactBrand: { $cond: [{ $eq: ['$normalizedBrand', normalizedQuery] }, 120, 0] },
         prefixName: { $cond: [{ $regexMatch: { input: '$normalizedName', regex: `^${escapedQuery}` } }, 100, 0] },
-        prefixSku: { $cond: [{ $regexMatch: { input: '$normalizedSku', regex: `^${escapedQuery}` } }, 130, 0] },
+        prefixSku: { $cond: [{ $or: [{ $regexMatch: { input: '$normalizedSku', regex: `^${escapedQuery}` } }, { $regexMatch: { input: '$normalizedSku', regex: `^${escapedRawSku}` } }] }, 130, 0] },
+        containsSku: { $cond: [{ $regexMatch: { input: '$normalizedSku', regex: escapedRawSku } }, 110, 0] },
         prefixBarcode: { $cond: [{ $regexMatch: { input: '$normalizedBarcode', regex: `^${escapedQuery}` } }, 125, 0] },
         prefixBrand: { $cond: [{ $regexMatch: { input: '$normalizedBrand', regex: `^${escapedQuery}` } }, 90, 0] },
         prefixCategory: { $cond: [{ $regexMatch: { input: '$normalizedCategory', regex: `^${escapedQuery}` } }, 75, 0] },
@@ -164,6 +177,7 @@ function buildFallbackPipeline({ query, category, lowStock, page, limit }) {
             '$exactName',
             '$exactBrand',
             '$prefixSku',
+            '$containsSku',
             '$prefixBarcode',
             '$prefixName',
             '$prefixBrand',
@@ -203,8 +217,8 @@ async function executeProductSearch({ query, category, lowStock, page = 1, limit
   }
 
   const pipelineFactory = ATLAS_SEARCH_ENABLED
-    ? buildAtlasPipeline({ query: searchQuery, category, lowStock, page: safePage, limit: safeLimit })
-    : buildFallbackPipeline({ query: searchQuery, category, lowStock, page: safePage, limit: safeLimit });
+    ? buildAtlasPipeline({ query: searchQuery, rawQuery: query, category, lowStock, page: safePage, limit: safeLimit })
+    : buildFallbackPipeline({ query: searchQuery, rawQuery: query, category, lowStock, page: safePage, limit: safeLimit });
 
   try {
     const [result] = await Product.aggregate(pipelineFactory);
@@ -220,7 +234,7 @@ async function executeProductSearch({ query, category, lowStock, page = 1, limit
   } catch (error) {
     if (ATLAS_SEARCH_ENABLED) {
       const [fallbackResult] = await Product.aggregate(
-        buildFallbackPipeline({ query: searchQuery, category, lowStock, page: safePage, limit: safeLimit }),
+        buildFallbackPipeline({ query: searchQuery, rawQuery: query, category, lowStock, page: safePage, limit: safeLimit }),
       );
       const total = fallbackResult?.total?.[0]?.count || 0;
       const products = fallbackResult?.results || [];
