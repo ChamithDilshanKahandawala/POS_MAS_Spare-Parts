@@ -666,6 +666,30 @@ test('payoutHoldDays: 0 is allowed in test/development but rejected outside it',
   await request(app).patch('/api/admin/settings').set('Authorization', `Bearer ${tokens.platformOwner}`).send({ payoutHoldDays: 7 });
 });
 
+test('with a stored payout hold that is no longer valid, every settings save is refused until the hold is raised in the same save', async () => {
+  // As production after deploy: the schema default 3 is below the 7-day return window.
+  const sevenDay = await Category.create({
+    name: name('Seven Day Window'), slug: 'seven-day-window-m7', depth: 0, active: true,
+    returnPolicy: { returnable: true, windowDays: 7 },
+  });
+  await PlatformSettings.updateOne({ _id: 'platform-settings' }, { $set: { payoutHoldDays: 3 } });
+  const before = (await PlatformSettings.findById('platform-settings').lean()).courierName;
+
+  const withoutHold = await request(app).patch('/api/admin/settings').set('Authorization', `Bearer ${tokens.platformOwner}`).send({ courierName: 'QA Courier' });
+  assert.equal(withoutHold.status, 400);
+  assert.match(withoutHold.body.message, /at least 7.*same save/);
+  assert.equal((await PlatformSettings.findById('platform-settings').lean()).courierName, before);
+
+  const raised = await request(app).patch('/api/admin/settings').set('Authorization', `Bearer ${tokens.platformOwner}`).send({ courierName: 'QA Courier', payoutHoldDays: 7 });
+  assert.equal(raised.status, 200);
+  assert.equal(raised.body.settings.payoutHoldDays, 7);
+  assert.equal(raised.body.settings.courierName, 'QA Courier');
+
+  const later = await request(app).patch('/api/admin/settings').set('Authorization', `Bearer ${tokens.platformOwner}`).send({ courierName: before || 'Transexpress' });
+  assert.equal(later.status, 200);
+  await Category.deleteOne({ _id: sevenDay._id });
+});
+
 test('finance shows the store name when a seller has no display name (overview and balances)', async () => {
   // Every seller in this file was created without a displayName (schema default "").
   const balances = await request(app).get('/api/admin/finance/sellers').set('Authorization', `Bearer ${tokens.platformOwner}`);

@@ -57,9 +57,15 @@ const updateSettings = async (req, res) => {
   // normal shallow Object.assign is correct for the rest of req.body.
   const { deliveryRates, ...rest } = req.body;
 
-  if (rest.payoutHoldDays !== undefined) {
-    const reason = await validatePayoutHoldDays(rest.payoutHoldDays);
-    if (reason) return res.status(400).json({ message: reason });
+  // Checked on every save, not only when the hold is in the request: a
+  // stored hold that is no longer valid (an old default of 3, or 0 from a
+  // dev database) blocks the save until it is raised in the same save —
+  // the same result the console's full-form save always had.
+  const holdToStore = rest.payoutHoldDays !== undefined ? rest.payoutHoldDays : settings.payoutHoldDays;
+  const reason = await validatePayoutHoldDays(holdToStore);
+  if (reason) {
+    const hint = rest.payoutHoldDays === undefined ? ' Set the payout hold in the same save.' : '';
+    return res.status(400).json({ message: `${reason}${hint}` });
   }
 
   Object.assign(settings, rest);
