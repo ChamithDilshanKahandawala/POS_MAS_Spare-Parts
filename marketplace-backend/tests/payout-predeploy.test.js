@@ -11,10 +11,12 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  wipeDatabase, Seller, LedgerEntry, Payout, PayoutRun, mongoose,
+  app, request, wipeDatabase, createUser, loginFlow, Seller, LedgerEntry, Payout, PayoutRun, mongoose,
 } = require('./helpers');
+const { approveRun, removeSellerFromRun } = require('../services/payoutRuns');
 const { checkPayoutIntegrity } = require('../scripts/check-payout-integrity');
 
+let ownerToken;
 let internalSeller;
 let bankSeller;
 let week = 0;
@@ -52,6 +54,8 @@ async function bankPayout({ status = 'draft', netCents, entryAmounts = [50000] }
 
 before(async () => {
   await wipeDatabase();
+  await createUser({ name: 'Owner', email: 'predeploy-owner@test.apexora', platformRole: 'platform_owner' });
+  ownerToken = (await loginFlow('predeploy-owner@test.apexora')).accessToken;
   internalSeller = await Seller.create({ name: 'Internal Store', slug: 'internal-store', legalName: 'Internal Ltd', brNumber: 'BR-INT', status: 'active', settlementMode: 'internal' });
   bankSeller = await Seller.create({
     name: 'Bank Seller', slug: 'bank-seller', legalName: 'Bank Ltd', brNumber: 'BR-BANK', status: 'active',
@@ -59,6 +63,31 @@ before(async () => {
   });
 });
 after(async () => { await mongoose.disconnect(); });
+
+test('approving an old-style draft run debits an internal seller once, not twice', async () => {
+  const { run, payout } = await legacyDraftWithInternalSettlement();
+  const approved = await approveRun(run._id, { approvedBy: null });
+  assert.ok(approved);
+  const debits = await LedgerEntry.find({ payout: payout._id, type: 'payout' }).lean();
+  assert.equal(debits.length, 1, 'one settlement debit');
+  assert.equal(debits[0].amountCents, -300000);
+  assert.ok((await Payout.findById(payout._id).lean()).paidAt, 'settlement gets its paidAt');
+  const report = await checkPayoutIntegrity();
+  assert.deepEqual(report.duplicateSettlements, []);
+});
+
+test('excluding an internal seller from an old-style draft run is refused and changes nothing', async () => {
+  const { run, payout, entryId } = await legacyDraftWithInternalSettlement();
+  await assert.rejects(removeSellerFromRun(run._id, internalSeller._id), (err) => err.statusCode === 409);
+  assert.ok(await Payout.exists({ _id: payout._id }), 'settlement record kept');
+  const e = await LedgerEntry.findById(entryId).lean();
+  assert.equal(e.status, 'paid');
+  assert.equal(String(e.payout), String(payout._id));
+
+  const res = await request(app).delete(`/api/admin/finance/payout-runs/${run._id}/sellers/${internalSeller._id}`).set('Authorization', `Bearer ${ownerToken}`);
+  assert.equal(res.status, 409);
+  assert.deepEqual((await checkPayoutIntegrity()).paidWithoutPayout, []);
+});
 
 test('the integrity check reports a settlement debited twice and a paid payout with no debit', async () => {
   const { payout } = await legacyDraftWithInternalSettlement();

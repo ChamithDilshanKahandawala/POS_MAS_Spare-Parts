@@ -43,6 +43,23 @@ async function inTransaction(work) {
   }
 }
 
+// A payout action that isn't allowed in the run's or payout's current
+// state — errorHandler turns statusCode into the HTTP status.
+class PayoutConflict extends Error {
+  constructor(message) {
+    super(message);
+    this.statusCode = 409;
+  }
+}
+
+// Draft runs created before this release settled internal sellers the
+// moment the draft was created: their entries are already 'paid' and the
+// settlement's 'payout' ledger entry already exists.
+async function isLegacySettlement(payout, session) {
+  if (payout.status !== 'settled_internally') return false;
+  return !!(await LedgerEntry.exists({ payout: payout._id, type: 'payout' }).session(session));
+}
+
 function emptyTotals() {
   return { grossSalesCents: 0, commissionCents: 0, chargesCents: 0, adjustmentsCents: 0 };
 }
@@ -197,11 +214,16 @@ async function getRunReview(runId) {
 // even called, same as every other owner-only action's step-up check).
 // Any settlement mode: every entry the payout claimed goes back to
 // 'payable' and is unlinked, so the next run picks it up; the payout is
-// removed in the same transaction.
+// removed in the same transaction. An internal settlement the old code
+// already settled keeps its record.
+
 async function removeSellerFromRun(runId, sellerId) {
   return inTransaction(async (session) => {
     const payout = await Payout.findOne({ payoutRun: runId, seller: sellerId }).session(session);
     if (!payout) return null;
+    if (await isLegacySettlement(payout, session)) {
+      throw new PayoutConflict('This internal settlement was already settled when the run was created (before the update). Approve the run instead of removing the seller.');
+    }
     await LedgerEntry.updateMany(
       { payout: payout._id, status: 'in_payout' },
       { $set: { status: 'payable' }, $unset: { payout: '' } },
@@ -225,17 +247,23 @@ async function approveRun(runId, { approvedBy }) {
     if (!run) return null; // already approved (or missing) — controller turns that into a 409/404
     const internal = await Payout.find({ payoutRun: run._id, status: 'settled_internally' }).session(session);
     for (const p of internal) {
+      // An old-style draft already wrote this settlement's debit: never write a second one.
+      const legacy = await isLegacySettlement(p, session);
       await LedgerEntry.updateMany(
         { payout: p._id, status: 'in_payout' },
         { $set: { status: 'paid' } },
         { session }
       );
-      await LedgerEntry.create([{
-        seller: p.seller, type: 'payout', amountCents: -p.netCents, payout: p._id,
-        status: 'paid', availableAt: run.approvedAt, reason: 'Settled internally',
-      }], { session });
-      p.paidAt = run.approvedAt;
-      await p.save({ session });
+      if (!legacy) {
+        await LedgerEntry.create([{
+          seller: p.seller, type: 'payout', amountCents: -p.netCents, payout: p._id,
+          status: 'paid', availableAt: run.approvedAt, reason: 'Settled internally',
+        }], { session });
+      }
+      if (!p.paidAt) {
+        p.paidAt = run.approvedAt;
+        await p.save({ session });
+      }
     }
     return run;
   });
@@ -376,6 +404,6 @@ function stopPayoutRunJob() {
 
 module.exports = {
   isoWeekKey, generateDraftRun, getRunReview, removeSellerFromRun,
-  approveRun, buildBankExportRows, markPaid, markFailed,
+  approveRun, buildBankExportRows, markPaid, markFailed, PayoutConflict,
   startPayoutRunJob, stopPayoutRunJob, checkAndGenerateWeeklyRun,
 };
