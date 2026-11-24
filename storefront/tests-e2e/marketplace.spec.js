@@ -186,3 +186,30 @@ test.describe('search filters (desktop)', () => {
     await page.screenshot({ path: 'tests-e2e/screenshots/desktop-search-filters.png', fullPage: true });
   });
 });
+
+// QA 7.6 — a saved address can be edited in My account (reuses the add
+// form). Only the landmark changes, so the checkout specs that look for
+// "12 Test Lane" are unaffected, and it is restored afterwards.
+test.describe('my account: edit address (desktop)', () => {
+  test.use({ viewport: VIEWPORTS.desktop });
+
+  test('Edit opens the address form pre-filled and saves the change', async ({ page, request }) => {
+    await loginAsSeedCustomer(page);
+    await page.goto('/account');
+    await page.getByRole('button', { name: /addresses/i }).click();
+    await expect(page.getByText('12 Test Lane')).toBeVisible();
+    await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+    await expect(page.getByPlaceholder('Address line 1')).toHaveValue('12 Test Lane');
+
+    await page.getByPlaceholder('Landmark (optional)').fill('Near the QA clock tower');
+    await page.getByRole('button', { name: 'Save address' }).click();
+    await expect(page.getByText('(Near the QA clock tower)')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Delete address' }).first()).toBeVisible();
+
+    const res = await request.get('http://localhost:5002/api/customer/addresses', { headers: { Authorization: `Bearer ${seed.accessToken}` } });
+    const saved = (await res.json()).addresses.find((a) => a._id === seed.addressId);
+    expect(saved.landmark).toBe('Near the QA clock tower');
+    expect(saved.line1).toBe('12 Test Lane');
+    await request.patch(`http://localhost:5002/api/customer/addresses/${seed.addressId}`, { headers: { Authorization: `Bearer ${seed.accessToken}` }, data: { landmark: '' } });
+  });
+});

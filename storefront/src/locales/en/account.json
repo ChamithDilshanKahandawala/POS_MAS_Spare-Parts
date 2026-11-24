@@ -28,7 +28,10 @@
   "untitled": "Address",
   "default": "Default",
   "makeDefault": "Make default",
-  "empty": "No addresses saved yet."
+  "empty": "No addresses saved yet.",
+  "edit": "Edit",
+  "updated": "Address updated",
+  "delete": "Delete address"
  },
  "vehicles": {
   "selectMake": "Select make…",
