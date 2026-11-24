@@ -21,6 +21,13 @@ let internalSeller;
 let bankSeller;
 let week = 0;
 
+async function freshStepUp() {
+  const start = await request(app).post('/api/admin/step-up').set('Authorization', `Bearer ${ownerToken}`).send({ password: 'TestPass123!' });
+  assert.equal(start.status, 200);
+  const verify = await request(app).post('/api/admin/step-up/verify').set('Authorization', `Bearer ${ownerToken}`).send({ code: start.body.debugOtpCode });
+  assert.equal(verify.status, 200);
+}
+
 const entry = (seller, amountCents, extra = {}) => ({ seller, type: 'adjustment', amountCents, status: 'payable', availableAt: new Date(), reason: 'QA', ...extra });
 
 // Exactly what the old generateDraftRun wrote for an internal seller.
@@ -115,6 +122,20 @@ test('removing a seller from a run that was approved meanwhile is refused', asyn
   await assert.rejects(removeSellerFromRun(run._id, bankSeller._id), (err) => err.statusCode === 409);
   assert.ok(await Payout.exists({ _id: payout._id }));
   await markFailed(payout._id, { reason: 'QA cleanup' });
+});
+
+test('the bank export refuses a payout whose total doesn\'t match its entries', async () => {
+  // A payout made before the refund fix: a -10000 return refund was claimed but not counted.
+  const { run, payout } = await bankPayout({ status: 'approved', entryAmounts: [50000, -10000], netCents: 50000 });
+  await freshStepUp();
+  const res = await request(app).get(`/api/admin/finance/payout-runs/${run._id}/export.csv`).set('Authorization', `Bearer ${ownerToken}`);
+  assert.equal(res.status, 409, res.text);
+  assert.match(res.body.message, /Bank Seller/);
+
+  // Mark it failed: entries go back to payable and the next run pays the right amount.
+  await markFailed(payout._id, { reason: 'Total did not match its entries' });
+  const ok = await request(app).get(`/api/admin/finance/payout-runs/${run._id}/export.csv`).set('Authorization', `Bearer ${ownerToken}`);
+  assert.equal(ok.status, 200);
 });
 
 test('the integrity check reports a settlement debited twice and a paid payout with no debit', async () => {

@@ -312,6 +312,29 @@ async function buildBankExportRows(runId) {
   }));
 }
 
+// The run's bank-transfer payouts whose stored total isn't the sum of
+// their ledger entries — payouts generated before the refunded-return fix
+// claimed return entries without deducting them. Exporting one would
+// transfer the wrong amount, so the export refuses until each is marked
+// failed (its entries go back to payable and the next run recalculates).
+async function payoutsNotMatchingEntries(runId) {
+  const payouts = await Payout.find({ payoutRun: runId, status: 'in_payout' })
+    .populate('seller', 'name displayName')
+    .lean();
+  const mismatched = [];
+  for (const p of payouts) {
+    const [row] = await LedgerEntry.aggregate([
+      { $match: { _id: { $in: p.entries } } },
+      { $group: { _id: null, sum: { $sum: '$amountCents' }, n: { $sum: 1 } } },
+    ]);
+    const sum = row?.sum || 0;
+    if (sum !== p.netCents || (row?.n || 0) !== p.entries.length) {
+      mismatched.push({ payoutId: p._id, seller: p.seller?.displayName || p.seller?.name || String(p.seller), netCents: p.netCents, entriesSumCents: sum });
+    }
+  }
+  return mismatched;
+}
+
 // Part C.6 — success path. Entries -> 'paid', a 'payout' ledger entry
 // records the actual debit, seller notified.
 async function markPaid(payoutId, { bankReference, paidDate }) {
@@ -426,6 +449,6 @@ function stopPayoutRunJob() {
 
 module.exports = {
   isoWeekKey, generateDraftRun, getRunReview, removeSellerFromRun,
-  approveRun, buildBankExportRows, markPaid, markFailed, PayoutConflict,
+  approveRun, buildBankExportRows, payoutsNotMatchingEntries, markPaid, markFailed, PayoutConflict,
   startPayoutRunJob, stopPayoutRunJob, checkAndGenerateWeeklyRun,
 };

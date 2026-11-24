@@ -1,7 +1,7 @@
 const PayoutRun = require('../models/PayoutRun');
 const { logAction } = require('../services/auditLog');
 const {
-  generateDraftRun, getRunReview, removeSellerFromRun, approveRun, buildBankExportRows, markPaid, markFailed,
+  generateDraftRun, getRunReview, removeSellerFromRun, approveRun, buildBankExportRows, payoutsNotMatchingEntries, markPaid, markFailed,
 } = require('../services/payoutRuns');
 
 function csvEscape(value) {
@@ -79,6 +79,15 @@ const exportBankCsv = async (req, res) => {
   const run = await PayoutRun.findById(req.params.id).lean();
   if (!run) return res.status(404).json({ message: 'Payout run not found' });
   if (run.status !== 'approved') return res.status(409).json({ message: 'Only an approved run can be exported' });
+
+  const mismatched = await payoutsNotMatchingEntries(req.params.id);
+  if (mismatched.length) {
+    const list = mismatched.map((m) => `${m.seller} (Rs. ${(m.netCents / 100).toFixed(2)}, entries add up to Rs. ${(m.entriesSumCents / 100).toFixed(2)})`).join('; ');
+    return res.status(409).json({
+      message: `Not exported: ${mismatched.length} payout(s) don't match their ledger entries (created before the refund fix): ${list}. Mark each one failed; the next payout run pays the correct amount.`,
+      mismatched,
+    });
+  }
 
   const rows = await buildBankExportRows(req.params.id);
 
