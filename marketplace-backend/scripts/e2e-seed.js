@@ -28,6 +28,7 @@ const sharp = require('sharp');
 const Media = require('../models/Media');
 const { processListingImage } = require('../services/listingImageProcessing');
 const { saveFile } = require('../services/storage');
+const { deleteSellersCascade } = require('./lib/deleteSellersCascade');
 
 const SKU_PREFIX = 'E2ETEST-';
 const SELLER2_SLUG = 'e2e-test-seller-2';
@@ -78,7 +79,8 @@ async function main() {
   // --- Milestone 6: a second, independent seller — a multi-seller cart
   // needs two real sellers, and "seller confirms/packs/ships" needs a
   // real owner account to log the API calls in as.
-  await Seller.deleteOne({ slug: SELLER2_SLUG });
+  const staleSeller2 = await Seller.findOne({ slug: SELLER2_SLUG }).select('_id').lean();
+  if (staleSeller2) await deleteSellersCascade([staleSeller2._id]); // with its ledger entries etc.
   await User.deleteOne({ email: 'e2e-seller2-owner@test.apexora' });
   const seller2 = await Seller.create({
     name: 'E2E Test Seller 2', legalName: 'E2E Test Seller 2 Ltd', brNumber: 'BR-E2E2',

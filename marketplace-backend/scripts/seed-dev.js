@@ -19,6 +19,7 @@ const { saveFile } = require('../services/storage');
 const { createInvite } = require('../services/invites');
 const { seedCatalog } = require('./seedCatalog');
 const { seedCommissionDemo } = require('./seedCommissionDemo');
+const { deleteSellersCascade, deleteOrphanedSellerRecords } = require('./lib/deleteSellersCascade');
 
 // Same minimal-but-real file signatures tests/milestone1a.test.js uses —
 // enough for utils/fileType.js's magic-byte check to accept them as real
@@ -57,14 +58,19 @@ async function seed() {
   guardConfirmation();
   await connectDB();
 
+  // Sellers go together with everything that points at them (ledger
+  // entries, payouts, orders, listings…), then anything left over from
+  // sellers deleted before this existed — so no orphaned payable entry can
+  // break payout runs.
+  const removed = await deleteSellersCascade(await Seller.distinct('_id'));
+  const orphans = await deleteOrphanedSellerRecords();
   await Promise.all([
     User.deleteMany({ email: { $regex: /@apexora\.test$/ } }),
     SellerMember.deleteMany({}),
-    Seller.deleteMany({}),
     SellerApplication.deleteMany({}),
     Notification.deleteMany({}),
   ]);
-  console.log('🧹 Cleared previous seed data.');
+  console.log(`🧹 Cleared previous seed data (sellers and their records: ${JSON.stringify(removed)}; orphaned records of ${orphans.sellerIds.length} already-deleted seller(s): ${JSON.stringify(orphans.counts)}).`);
 
   const owner = await makeUser({ name: 'Platform Owner', email: 'owner@apexora.test', platformRole: 'platform_owner' });
   const staff = await makeUser({ name: 'Platform Staff', email: 'staff@apexora.test', platformRole: 'platform_staff' });

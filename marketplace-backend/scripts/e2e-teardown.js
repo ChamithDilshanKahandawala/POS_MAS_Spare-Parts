@@ -14,6 +14,7 @@ const Order = require('../models/Order');
 const SellerOrder = require('../models/SellerOrder');
 const ReturnRequest = require('../models/ReturnRequest');
 const { deleteFile } = require('../services/storage');
+const { deleteSellersCascade } = require('./lib/deleteSellersCascade');
 const { getPlatformSettings } = require('../services/platformSettings');
 
 const SELLER2_SLUG = 'e2e-test-seller-2';
@@ -52,11 +53,9 @@ async function main() {
   await Listing.deleteMany({ sku: { $regex: '^E2ETEST-' } });
   await User.deleteOne({ email: 'e2e-customer@test.apexora' });
 
+  // Seller 2 goes together with its ledger entries, payouts, orders, etc.
   const seller2 = await Seller.findOne({ slug: SELLER2_SLUG }).select('_id').lean();
-  if (seller2) {
-    await SellerMember.deleteMany({ seller: seller2._id });
-    await Seller.deleteOne({ _id: seller2._id });
-  }
+  if (seller2) await deleteSellersCascade([seller2._id]);
   await User.deleteOne({ email: 'e2e-seller2-owner@test.apexora' });
 
   console.log('✅ Playwright seed data removed');
