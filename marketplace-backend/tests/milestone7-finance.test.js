@@ -751,3 +751,26 @@ test('exclude a bank-transfer seller, then the next run includes them again: sam
   assert.ok((await LedgerEntry.find({ _id: { $in: p3.entries } }).lean()).every((e) => e.status === 'paid' && String(e.payout) === String(p3._id)));
   await assertNoPaidWithoutPayout();
 });
+
+// --- A payable entry whose seller no longer exists (QA re-test bug: run creation crashed with a 500) ---
+
+test('creating a run with an orphaned payable entry succeeds, skips it, reports it on the run and leaves it payable', async () => {
+  const ghostSeller = new mongoose.Types.ObjectId();
+  const [orphan] = await LedgerEntry.create([{ seller: ghostSeller, type: 'adjustment', amountCents: 500000, status: 'payable', availableAt: new Date(Date.now() - 1000), reason: 'QA orphan' }]);
+  await payableOrder(tokens.bOwner, sellerB._id, listingB._id);
+
+  const run = await generateDraftRun({ now: weeksAhead(320) });
+  assert.ok(run && run._id, 'run created, no crash');
+  const saved = await PayoutRun.findById(run._id).lean();
+  assert.equal(saved.skipped.length, 1);
+  assert.equal(String(saved.skipped[0].seller), String(ghostSeller));
+  assert.deepEqual(saved.skipped[0].entries.map(String), [String(orphan._id)]);
+  assert.equal(saved.skipped[0].reason, 'seller_not_found');
+  assert.equal((await LedgerEntry.findById(orphan._id).lean()).status, 'payable', 'not deleted, not claimed');
+  assert.ok(await Payout.exists({ payoutRun: run._id, seller: sellerB._id }), 'other sellers are still paid out');
+
+  const review = await request(app).get(`/api/admin/finance/payout-runs/${run._id}`).set('Authorization', `Bearer ${tokens.platformOwner}`);
+  assert.equal(review.status, 200);
+  assert.equal(review.body.run.skipped[0].entries.length, 1);
+  await LedgerEntry.deleteOne({ _id: orphan._id });
+});

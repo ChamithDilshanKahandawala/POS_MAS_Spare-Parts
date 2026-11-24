@@ -7,6 +7,7 @@ const SellerMember = require('../models/SellerMember');
 const { getPlatformSettings } = require('./platformSettings');
 const { notify } = require('./notifications');
 const { queueMessageSafely } = require('./messaging');
+const logger = require('../utils/logger');
 
 async function ownerUserId(sellerId) {
   const owner = await SellerMember.findOne({ seller: sellerId, role: 'seller_owner', status: 'active' }).select('user').lean();
@@ -112,6 +113,16 @@ async function attemptGenerate({ weekKey, createdBy, now, session }) {
      
     const payableEntries = await LedgerEntry.find({ seller: sellerId, status: 'payable' }).session(session);
 
+    // A seller that no longer exists can't be paid: leave its entries
+    // payable (never deleted), record them on the run and keep going —
+    // one orphaned entry must not stop every other seller's payout.
+    if (!seller) {
+      const ids = payableEntries.map((e) => e._id);
+      run.skipped.push({ seller: sellerId, entries: ids, reason: 'seller_not_found' });
+      logger.warn('payout run: skipped payable entries, seller not found', { weekKey, sellerId: String(sellerId), entryIds: ids.map(String) });
+      continue;
+    }
+
     const totals = payableEntries.reduce(addEntryToTotals, emptyTotals());
     const netCents = totals.grossSalesCents + totals.commissionCents + totals.chargesCents + totals.adjustmentsCents;
     const entryIds = payableEntries.map((e) => e._id);
@@ -162,6 +173,7 @@ async function attemptGenerate({ weekKey, createdBy, now, session }) {
     );
   }
 
+  if (run.skipped.length) await run.save({ session });
   return run;
 }
 

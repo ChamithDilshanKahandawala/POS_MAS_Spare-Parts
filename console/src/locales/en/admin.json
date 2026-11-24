@@ -482,6 +482,7 @@
     },
     "payoutRunDetail": {
       "back": "Back to payout runs",
+      "skippedSellerNotFound": "{{count}} entries skipped: seller not found. They stay payable and are not paid in this run.",
       "approve": "Approve run",
       "approved": "Payout run approved",
       "exportCsv": "Export bank file",

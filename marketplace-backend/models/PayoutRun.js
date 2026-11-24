@@ -21,6 +21,14 @@ const payoutRunSchema = new mongoose.Schema(
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }, // null for the weekly job
     approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     approvedAt: { type: Date, default: null },
+    // Payable entries left out because their seller no longer exists (not
+    // deleted — they stay payable and show here for someone to look at).
+    skipped: [{
+      _id: false,
+      seller: { type: mongoose.Schema.Types.ObjectId, default: null },
+      entries: [{ type: mongoose.Schema.Types.ObjectId }],
+      reason: { type: String, enum: ['seller_not_found'], default: 'seller_not_found' },
+    }],
   },
   { timestamps: true }
 );
