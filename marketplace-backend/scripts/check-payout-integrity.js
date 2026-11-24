@@ -106,9 +106,9 @@ function printReport(r) {
   section('1. ledger entries marked paid with no payout/settlement record', r.paidWithoutPayout);
   section('2. ledger entries whose seller no longer exists', r.orphanEntries);
   section('3. payouts whose total does not match their linked entries', r.totalMismatches);
-  section('5. payouts with no settlement debit or more than one (extraDebitCents < 0 = debited too much)', r.duplicateSettlements);
   const h = r.payoutHold;
   console.log(`\n${h.valid ? '✅' : '❌'} 4. payout hold: ${h.value} day(s)${h.stored ? '' : ' (not stored — schema default)'}; minimum allowed: ${h.minimumDays}; ${h.valid ? 'valid' : `NOT valid — ${h.note}`}`);
+  section('5. payouts with no settlement debit or more than one (extraDebitCents < 0 = debited too much)', r.duplicateSettlements);
   console.log(`\n${r.ok ? 'No problems found.' : 'Problems found (see above).'}`);
 }
 
