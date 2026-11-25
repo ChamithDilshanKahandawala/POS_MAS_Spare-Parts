@@ -18,8 +18,10 @@
 //   5. payouts debited more than once (more than one 'payout' ledger entry —
 //      e.g. an old-style draft run approved by code without the fix) and
 //      paid payouts with no 'payout' ledger entry at all
-// A 3 or 5 problem that an owner adjustment naming the payout id has already
-// corrected exactly is listed as corrected and doesn't count as a problem.
+//   6. delivered seller orders with no 'sale' ledger entry (never paid)
+// A 3, 5 or 6 problem that an owner adjustment naming the payout id (or, for
+// 6, the order number) has already corrected exactly is listed as corrected
+// and doesn't count as a problem.
 // Exit code 0 = no problems, 1 = problems found, 2 = could not run.
 const path = require('path');
 const dotenv = require('dotenv');
@@ -109,6 +111,36 @@ async function checkPayoutIntegrity() {
     else duplicateSettlements.push(correctedCents ? { ...row, correctedCents, correctionNeededCents: row.extraDebitCents === null ? null : -row.extraDebitCents } : row);
   }
 
+  // 6. delivered seller orders with no 'sale' ledger entry: the seller is
+  // never paid for them (before 5de63f0 a failed delivery posting left the
+  // order claimed with no entries). Corrected once owner adjustments whose
+  // reason names the order number (or id) credit exactly sale − commission.
+  const SellerOrder = require('../models/SellerOrder');
+  const unpostedRows = await SellerOrder.aggregate([
+    { $match: { status: 'delivered' } },
+    { $lookup: { from: LedgerEntry.collection.name, let: { so: '$_id' }, pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$sellerOrder', '$$so'] }, { $eq: ['$type', 'sale'] }] } } }, { $limit: 1 }, { $project: { _id: 1 } }], as: 'sale' } },
+    { $match: { sale: { $size: 0 } } },
+    { $project: { orderNumber: 1, seller: 1, deliveredAt: 1, ledgerPostedAt: 1, itemsTotalCents: 1, items: { lineTotalCents: 1, commissionRateBps: 1 } } },
+  ]);
+  const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const unpostedSellers = [...new Set(unpostedRows.map((o) => String(o.seller)))];
+  const sellerAdjustments = unpostedSellers.length
+    ? await LedgerEntry.find({ type: 'adjustment', seller: { $in: unpostedSellers } }).select('seller amountCents reason').lean()
+    : [];
+  const unpostedDeliveries = [];
+  const correctedDeliveries = [];
+  for (const o of unpostedRows) {
+    const commissionCents = Math.round((o.items || []).reduce((n, i) => n + ((i.lineTotalCents || 0) * (i.commissionRateBps || 0)) / 10000, 0));
+    const expectedNetCents = (o.itemsTotalCents || 0) - commissionCents;
+    const names = [o.orderNumber, String(o._id)].filter(Boolean).map((s) => new RegExp(`(^|[^\\w-])${escapeRe(s)}($|[^\\w-])`, 'i'));
+    const correctedCents = sellerAdjustments
+      .filter((a) => String(a.seller) === String(o.seller) && names.some((re) => re.test(a.reason || '')))
+      .reduce((n, a) => n + a.amountCents, 0);
+    const row = { sellerOrder: String(o._id), orderNumber: o.orderNumber, seller: String(o.seller), deliveredAt: o.deliveredAt, ledgerPostedAt: o.ledgerPostedAt, expectedNetCents };
+    if (correctedCents === expectedNetCents && expectedNetCents !== 0) correctedDeliveries.push({ ...row, correctedCents });
+    else unpostedDeliveries.push(correctedCents ? { ...row, correctedCents } : row);
+  }
+
   // 4. payout hold (read straight from the document: getPlatformSettings() could create it)
   const stored = await PlatformSettings.findById('platform-settings').select('payoutHoldDays').lean();
   const holdDays = stored && typeof stored.payoutHoldDays === 'number' ? stored.payoutHoldDays : 3; // schema default
@@ -127,7 +159,9 @@ async function checkPayoutIntegrity() {
     duplicateSettlements,
     correctedDebits,
     payoutHold,
-    ok: !paidWithoutPayout.length && !orphanEntries.length && !totalMismatches.length && !duplicateSettlements.length && holdValid,
+    unpostedDeliveries,
+    correctedDeliveries,
+    ok: !paidWithoutPayout.length && !orphanEntries.length && !totalMismatches.length && !duplicateSettlements.length && holdValid && !unpostedDeliveries.length,
   };
 }
 
@@ -150,6 +184,8 @@ function printReport(r) {
   console.log(`\n${h.valid ? '✅' : '❌'} 4. payout hold: ${h.value} day(s)${h.stored ? '' : ' (not stored — schema default)'}; minimum allowed: ${h.minimumDays}; ${h.valid ? 'valid' : `NOT valid — ${h.note}`}`);
   section('5. payouts with no settlement debit or more than one (extraDebitCents < 0 = debited too much)', r.duplicateSettlements);
   corrected(r.correctedDebits);
+  section('6. delivered orders with no sale ledger entry (the seller is not paid for them)', r.unpostedDeliveries);
+  corrected(r.correctedDeliveries);
   console.log(`\n${r.ok ? 'No problems found.' : 'Problems found (see above).'}`);
 }
 

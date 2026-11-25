@@ -80,6 +80,15 @@ What to do depends on the payout's `status`:
 
 As in check 3, an adjustment whose reason contains the payout id and which cancels `extraDebitCents` exactly marks the row as "already corrected".
 
+### 6. Delivered orders with no sale ledger entry
+
+**Meaning:** a seller order is `delivered`, but it has no `sale` ledger entry, so the seller is never paid for it. Before commit `5de63f0`, a delivery whose ledger transaction failed (the API answered 500 on "Delivered") left the order like this, and nothing posted it again. `expectedNetCents` is what its entries would have added up to (items total − commission).
+
+**What to do:**
+1. Check the order in the console (Admin → Orders) and the seller's ledger. Orders delivered before the ledger existed (before Milestone 7) also show up here: decide with finance whether the seller was paid for those outside the ledger. If they were, leave them and note it.
+2. Otherwise credit the seller with an **adjustment** for `expectedNetCents`, with the **order number** in the reason, for example "Correction: ledger entries missing for order APX-2611-00132-2". Once the adjustments naming the order add up to exactly `expectedNetCents`, the check lists it as "already corrected". **Never deduct or credit again for an order listed as corrected.**
+3. Don't change the order or set `ledgerPostedAt` by hand.
+
 ## When to run it
 
 - Before every deploy that touches payouts, and straight after it.

@@ -71,6 +71,7 @@ Expected results and what to do with them (details in `marketplace-backend/scrip
 | 3. totals mismatch | Possibly > 0 (payouts from before the refund fix) | Write down each payout id and status. **`in_payout`: don't transfer it**; you'll mark it failed after deploy (A4). **`paid`: the seller was overpaid.** Deduct with an adjustment after deploy. Never edit the old payout. |
 | 4. payout hold | Probably **NOT valid (3 days, minimum 7)** | Expected. Raised in A1. |
 | 5. settlement debits | 0 | If > 0, note it and fix with an adjustment after deploy. |
+| 6. delivered orders with no sale entry | Possibly > 0 (orders hit by the delivery-posting bug fixed in `5de63f0`, or delivered before the ledger existed) | Note each order. After deploy, credit each one the README says to, with the order number in the reason. Not a deploy blocker. |
 
 Exit code `1` is expected because of check 4. Keep the output file.
 
@@ -154,7 +155,7 @@ Admin console → **Admin → Settings**. Set **Payout hold (days)** to **7** an
 
 The same command as B2, with the output saved to `integrity-after-…txt`.
 
-✅ Check 4 now reads `7 day(s); minimum allowed: 7; valid`. Checks 1, 2 and 5 show the same as before (nothing new). Check 3 shows the same payouts as before, none new. Run it once more after A4: payouts you marked failed are no longer checked, and those you corrected with an adjustment are listed under "already corrected". When nothing else is left, it ends with "No problems found." (exit code 0).
+✅ Check 4 now reads `7 day(s); minimum allowed: 7; valid`. Checks 1, 2, 5 and 6 show the same as before (nothing new). Check 3 shows the same payouts as before, none new. Run it once more after A4: payouts you marked failed are no longer checked, and those you corrected with an adjustment are listed under "already corrected". When nothing else is left, it ends with "No problems found." (exit code 0).
 
 ### A3. Send the seller notice
 
