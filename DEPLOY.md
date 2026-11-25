@@ -27,7 +27,7 @@ Placeholders, fill them in once:
 | Marketplace API | none | No new variables. `OTP_RESEND_COOLDOWN_SECONDS` already exists. The console's "Resend code" countdown assumes 60 seconds, the default. |
 | Storefront, POS API, POS frontend | none | No changes. |
 
-No database migration is needed (see "Data shape" in `qa-run/PREDEPLOY-REPORT.md`). The only new field, `PayoutRun.skipped`, is optional and defaults to empty.
+No database migration is needed (see "Data shape", B4, in `qa-run/PREDEPLOY-REPORT-2.md`). The only new field, `PayoutRun.skipped`, is optional and defaults to empty.
 
 ---
 
@@ -73,7 +73,7 @@ Expected results and what to do with them (details in `marketplace-backend/scrip
 | 5. settlement debits | 0 | If > 0, note it and fix with an adjustment after deploy. |
 | 6. delivered orders with no sale entry | Possibly > 0 (orders hit by the delivery-posting bug fixed in `5de63f0`, or delivered before the ledger existed) | Note each order. After deploy, credit each one the README says to, with the order number in the reason. Not a deploy blocker. |
 
-Exit code `1` is expected because of check 4. Keep the output file.
+Exit code `1` is expected because of check 4 (and checks 3 or 6 if they list anything). Keep the output file.
 
 ### B3. Check that no payout run is in draft
 
