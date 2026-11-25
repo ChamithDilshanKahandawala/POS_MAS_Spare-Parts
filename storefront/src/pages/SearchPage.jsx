@@ -8,6 +8,7 @@ import { useCart } from '../context/useCart';
 import useSelectedVehicle from '../hooks/useSelectedVehicle';
 import ProductGrid from '../components/product/ProductGrid';
 import ListingFilters from '../components/product/ListingFilters';
+import { rupeesToCents } from '../utils/rupeesToCents';
 import VehicleFilterBar from '../components/VehicleFilterBar';
 import VehiclePicker from '../components/VehiclePicker';
 import { PLATFORM_INFO } from '../config/store';
@@ -53,8 +54,8 @@ export default function SearchPage() {
     if (sort) params.sort = sort;
     if (brand) params.brand = brand;
     if (condition) params.condition = condition;
-    if (priceMin) params.priceMin = Number(priceMin) * 100;
-    if (priceMax) params.priceMax = Number(priceMax) * 100;
+    if (rupeesToCents(priceMin) !== undefined) params.priceMin = rupeesToCents(priceMin);
+    if (rupeesToCents(priceMax) !== undefined) params.priceMax = rupeesToCents(priceMax);
     if (vehicle) {
       params.make = vehicle.makeId;
       params.model = vehicle.modelName;

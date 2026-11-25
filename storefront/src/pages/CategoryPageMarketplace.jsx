@@ -8,6 +8,7 @@ import { useCart } from '../context/useCart';
 import useSelectedVehicle from '../hooks/useSelectedVehicle';
 import ProductGrid from '../components/product/ProductGrid';
 import ListingFilters from '../components/product/ListingFilters';
+import { rupeesToCents } from '../utils/rupeesToCents';
 import VehicleFilterBar from '../components/VehicleFilterBar';
 import VehiclePicker from '../components/VehiclePicker';
 import { PLATFORM_INFO } from '../config/store';
@@ -76,8 +77,8 @@ export default function CategoryPageMarketplace() {
       category: category.id, sort, page, limit: 24,
       brand: brand || undefined,
       condition: condition || undefined,
-      priceMin: priceMin ? Number(priceMin) * 100 : undefined,
-      priceMax: priceMax ? Number(priceMax) * 100 : undefined,
+      priceMin: rupeesToCents(priceMin),
+      priceMax: rupeesToCents(priceMax),
     };
     if (vehicle) {
       params.make = vehicle.makeId;

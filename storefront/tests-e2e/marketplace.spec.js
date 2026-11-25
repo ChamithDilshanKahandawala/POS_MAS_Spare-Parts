@@ -185,6 +185,16 @@ test.describe('search filters (desktop)', () => {
     await expect(page).toHaveURL(/\/search\?q=Brake\+Shoe$/);
     await page.screenshot({ path: 'tests-e2e/screenshots/desktop-search-filters.png', fullPage: true });
   });
+
+  // Pre-deploy review: rupees in the URL become whole cents. 19.99 × 100 is
+  // 1998.9999999999998 in JavaScript, which the API refuses (400).
+  test('a price filter with paise in the URL (priceMin=19.99) still shows results', async ({ page }) => {
+    const sent = [];
+    page.on('request', (r) => { if (r.url().includes('/api/public/listings?')) sent.push(new URL(r.url()).searchParams.get('priceMin')); });
+    await page.goto('/search?q=Brake+Shoe&priceMin=19.99');
+    await expect(page.getByText('Bajaj RE Brake Shoe Set')).toBeVisible();
+    expect(sent).toContain('1999');
+  });
 });
 
 // QA 7.6 — a saved address can be edited in My account (reuses the add
