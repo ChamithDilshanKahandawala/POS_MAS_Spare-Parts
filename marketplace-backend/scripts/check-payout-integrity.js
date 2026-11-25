@@ -13,10 +13,13 @@
 //   1. ledger entries marked paid with no payout/settlement record
 //   2. ledger entries whose seller no longer exists
 //   3. payouts whose stored net total differs from the sum of their linked entries
+//      (failed payouts aren't checked: no money moved)
 //   4. the payout hold setting: current value and whether it is valid
 //   5. payouts debited more than once (more than one 'payout' ledger entry —
 //      e.g. an old-style draft run approved by code without the fix) and
 //      paid payouts with no 'payout' ledger entry at all
+// A 3 or 5 problem that an owner adjustment naming the payout id has already
+// corrected exactly is listed as corrected and doesn't count as a problem.
 // Exit code 0 = no problems, 1 = problems found, 2 = could not run.
 const path = require('path');
 const dotenv = require('dotenv');
@@ -45,14 +48,35 @@ async function checkPayoutIntegrity() {
     ? await LedgerEntry.find({ seller: { $in: missingSellers } }).select('_id seller type status amountCents').lean()
     : [];
 
-  // 3. payout totals vs their linked entries (blocked payouts claim no entries, by design)
-  const payouts = await Payout.find({ status: { $ne: 'blocked' } }).select('_id seller status netCents entries').lean();
+  // Corrections already made (README-integrity.md): owner adjustments whose
+  // reason names the payout id, summed per seller + payout.
+  const corrections = new Map();
+  const adjustments = await LedgerEntry.find({ type: 'adjustment', reason: { $regex: '[0-9a-fA-F]{24}' } }).select('seller amountCents reason').lean();
+  for (const a of adjustments) {
+    for (const id of new Set((a.reason.match(/[0-9a-fA-F]{24}/g) || []).map((s) => s.toLowerCase()))) {
+      const key = `${a.seller}:${id}`;
+      corrections.set(key, (corrections.get(key) || 0) + a.amountCents);
+    }
+  }
+  const correctedBy = (seller, payoutId) => corrections.get(`${seller}:${String(payoutId).toLowerCase()}`) || 0;
+
+  // 3. payout totals vs their linked entries. Not checked: blocked payouts
+  // (claim no entries, by design) and failed ones (no money moved; their
+  // entries went back to payable and a later run paid them). A paid or
+  // internally settled one counts as corrected once its adjustments equal
+  // the difference; one still waiting (in_payout) must be marked failed.
+  const payouts = await Payout.find({ status: { $nin: ['blocked', 'failed'] } }).select('_id seller status netCents entries').lean();
   const totalMismatches = [];
+  const correctedMismatches = [];
   for (const p of payouts) {
     const entries = await LedgerEntry.find({ _id: { $in: p.entries } }).select('amountCents').lean();
     const sum = entries.reduce((n, e) => n + e.amountCents, 0);
     if (sum !== p.netCents || entries.length !== p.entries.length) {
-      totalMismatches.push({ payout: String(p._id), seller: String(p.seller), status: p.status, netCents: p.netCents, linkedSumCents: sum, linkedEntries: entries.length, listedEntries: p.entries.length });
+      const row = { payout: String(p._id), seller: String(p.seller), status: p.status, netCents: p.netCents, linkedSumCents: sum, linkedEntries: entries.length, listedEntries: p.entries.length };
+      const correctedCents = correctedBy(p.seller, p._id);
+      const settled = p.status === 'paid' || p.status === 'settled_internally';
+      if (settled && entries.length === p.entries.length && correctedCents === sum - p.netCents) correctedMismatches.push({ ...row, correctedCents });
+      else totalMismatches.push(correctedCents ? { ...row, correctedCents, correctionNeededCents: sum - p.netCents } : row);
     }
   }
 
@@ -63,18 +87,26 @@ async function checkPayoutIntegrity() {
     { $group: { _id: '$payout', n: { $sum: 1 }, sumCents: { $sum: '$amountCents' } } },
   ]);
   const debitsByPayout = new Map(debitRows.map((r) => [String(r._id), r]));
-  const duplicateSettlements = [];
+  const debitProblems = [];
   for (const r of debitRows) {
     if (r._id && r.n > 1) {
       const p = await Payout.findById(r._id).select('seller status netCents').lean();
-      duplicateSettlements.push({ payout: String(r._id), seller: p ? String(p.seller) : null, status: p?.status || 'missing', netCents: p?.netCents ?? null, payoutEntries: r.n, debitedCents: r.sumCents, extraDebitCents: p ? r.sumCents + p.netCents : null });
+      debitProblems.push({ payout: String(r._id), seller: p ? String(p.seller) : null, status: p?.status || 'missing', netCents: p?.netCents ?? null, payoutEntries: r.n, debitedCents: r.sumCents, extraDebitCents: p ? r.sumCents + p.netCents : null });
     }
   }
   const paidPayouts = await Payout.find({ status: 'paid' }).select('_id seller status netCents').lean();
   for (const p of paidPayouts) {
     if (!debitsByPayout.has(String(p._id))) {
-      duplicateSettlements.push({ payout: String(p._id), seller: String(p.seller), status: p.status, netCents: p.netCents, payoutEntries: 0, debitedCents: 0, extraDebitCents: p.netCents });
+      debitProblems.push({ payout: String(p._id), seller: String(p.seller), status: p.status, netCents: p.netCents, payoutEntries: 0, debitedCents: 0, extraDebitCents: p.netCents });
     }
+  }
+  // Corrected once adjustments naming the payout cancel the extra (or missing) debit exactly.
+  const duplicateSettlements = [];
+  const correctedDebits = [];
+  for (const row of debitProblems) {
+    const correctedCents = row.seller ? correctedBy(row.seller, row.payout) : 0;
+    if (row.extraDebitCents !== null && correctedCents === -row.extraDebitCents) correctedDebits.push({ ...row, correctedCents });
+    else duplicateSettlements.push(correctedCents ? { ...row, correctedCents, correctionNeededCents: row.extraDebitCents === null ? null : -row.extraDebitCents } : row);
   }
 
   // 4. payout hold (read straight from the document: getPlatformSettings() could create it)
@@ -91,7 +123,9 @@ async function checkPayoutIntegrity() {
     paidWithoutPayout: paidWithoutPayout.map((e) => ({ entry: String(e._id), seller: String(e.seller), type: e.type, amountCents: e.amountCents, payout: e.payout ? String(e.payout) : null })),
     orphanEntries: orphanEntries.map((e) => ({ entry: String(e._id), seller: String(e.seller), type: e.type, status: e.status, amountCents: e.amountCents })),
     totalMismatches,
+    correctedMismatches,
     duplicateSettlements,
+    correctedDebits,
     payoutHold,
     ok: !paidWithoutPayout.length && !orphanEntries.length && !totalMismatches.length && !duplicateSettlements.length && holdValid,
   };
@@ -105,10 +139,17 @@ function printReport(r) {
   };
   section('1. ledger entries marked paid with no payout/settlement record', r.paidWithoutPayout);
   section('2. ledger entries whose seller no longer exists', r.orphanEntries);
+  const corrected = (rows) => {
+    if (!rows.length) return;
+    console.log(`   ℹ️  already corrected by an adjustment naming the payout (not a problem): ${rows.length}`);
+    rows.slice(0, 50).forEach((row) => console.log(`      ${JSON.stringify(row)}`));
+  };
   section('3. payouts whose total does not match their linked entries', r.totalMismatches);
+  corrected(r.correctedMismatches);
   const h = r.payoutHold;
   console.log(`\n${h.valid ? '✅' : '❌'} 4. payout hold: ${h.value} day(s)${h.stored ? '' : ' (not stored — schema default)'}; minimum allowed: ${h.minimumDays}; ${h.valid ? 'valid' : `NOT valid — ${h.note}`}`);
   section('5. payouts with no settlement debit or more than one (extraDebitCents < 0 = debited too much)', r.duplicateSettlements);
+  corrected(r.correctedDebits);
   console.log(`\n${r.ok ? 'No problems found.' : 'Problems found (see above).'}`);
 }
 

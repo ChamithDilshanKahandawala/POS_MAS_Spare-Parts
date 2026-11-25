@@ -154,7 +154,7 @@ Admin console → **Admin → Settings**. Set **Payout hold (days)** to **7** an
 
 The same command as B2, with the output saved to `integrity-after-…txt`.
 
-✅ Check 4 now reads `7 day(s); minimum allowed: 7; valid`. Checks 1, 2 and 5 show the same as before (nothing new). Check 3 shows the same payouts as before, none new.
+✅ Check 4 now reads `7 day(s); minimum allowed: 7; valid`. Checks 1, 2 and 5 show the same as before (nothing new). Check 3 shows the same payouts as before, none new. Run it once more after A4: payouts you marked failed are no longer checked, and those you corrected with an adjustment are listed under "already corrected". When nothing else is left, it ends with "No problems found." (exit code 0).
 
 ### A3. Send the seller notice
 
@@ -163,7 +163,7 @@ Send `SELLER_NOTICE.md`, with **[DATE]** replaced by today's date.
 ### A4. Handle old mismatched payouts (only if B2 check 3 found any)
 
 - **`in_payout`**: Admin → Finance → that run → **Mark failed**, with the reason "Total did not match its entries (pre-fix payout)". Its entries go back to payable and the next run pays the correct amount. The bank export refuses these payouts until you do this.
-- **`paid` (overpaid)**: Admin → Finance → seller → **Add adjustment**, `−(netCents − linkedSumCents)`, with the reason "Correction: return refund not deducted in payout <id>". Tell the seller first. **Never edit the old payout.**
+- **`paid` (overpaid)**: Admin → Finance → seller → **Add adjustment**, `−(netCents − linkedSumCents)`, with the reason "Correction: return refund not deducted in payout <id>". The payout id must be in the reason: that is how the integrity check knows it's corrected. Tell the seller first. **Never edit the old payout**, and never deduct again for a payout the check lists as "already corrected".
 
 ### A5. 10-minute live check (no real orders)
 

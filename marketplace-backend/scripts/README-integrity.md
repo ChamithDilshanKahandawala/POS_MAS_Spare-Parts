@@ -50,6 +50,8 @@ Each check prints ✅ or ❌, a count, and up to 50 rows as JSON. Amounts are in
 
 **Meaning:** the payout's stored `netCents` differs from the sum of the entries it claimed (`linkedSumCents`). Before the refund fix (commit `2e2bf57`), refunded returns (`return_refund`, `return_commission_reversal`, `return_shipping`) were claimed by payouts but left out of the total.
 
+Payouts marked **failed** aren't checked: no money moved, and their entries went back to payable, so a later run pays the correct amount.
+
 What to do depends on the payout's `status`:
 
 - **`in_payout` (not transferred yet):** don't transfer it. In the console, **Mark failed** on that payout, with the reason "Total did not match its entries (pre-fix payout)". Its entries go back to payable, and the next payout run pays the correct amount. The bank export refuses to include such a payout anyway.
@@ -59,6 +61,8 @@ What to do depends on the payout's `status`:
   3. If the seller's next payable balance would go below zero, agree on a repayment with them first.
   4. Tell the seller before the adjustment appears in their ledger (see SELLER_NOTICE.md for tone).
 - **`settled_internally`:** same as `paid`, but no bank money moved. Add the correcting adjustment so the ledger is right.
+
+**The reason must contain the payout id.** Once the adjustments naming a payout add up to exactly `linkedSumCents − netCents`, the check lists that payout under "already corrected" and no longer counts it as a problem. If the row still shows as a problem with `correctedCents`, the adjustments so far don't add up to `correctionNeededCents`: add only the difference. **Never deduct again for a payout listed as corrected.**
 
 ### 4. Payout hold
 
@@ -72,7 +76,9 @@ What to do depends on the payout's `status`:
 **Meaning:** each paid payout (and each internal settlement once its run is approved) must have exactly **one** `payout` ledger entry, its debit.
 
 - **`payoutEntries: 2` or more:** the seller's ledger was debited more than once (`extraDebitCents` is the excess, negative). Usual cause: a draft run created by the old code was approved by code without this release's fix. Add a positive **adjustment** for the excess (reason "Correction: settlement <payout id> debited twice"). Don't delete the extra entry.
-- **`payoutEntries: 0` on a `paid` payout:** the payment was recorded without its debit, so the seller's balance looks higher than it is. Check the payout in the console. If the bank transfer happened, add a negative adjustment for `netCents` with the bank reference in the reason.
+- **`payoutEntries: 0` on a `paid` payout:** the payment was recorded without its debit, so the seller's balance looks higher than it is. Check the payout in the console. If the bank transfer happened, add a negative adjustment for `netCents`, with the payout id and the bank reference in the reason (for example "Correction: debit missing for payout <payout id>, bank ref <ref>").
+
+As in check 3, an adjustment whose reason contains the payout id and which cancels `extraDebitCents` exactly marks the row as "already corrected".
 
 ## When to run it
 
