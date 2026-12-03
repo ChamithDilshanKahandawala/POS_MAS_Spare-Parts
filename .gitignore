@@ -21,3 +21,4 @@ dist-ssr/
 # Logs
 *.log
 print-agent/logs/
+qa-run/
