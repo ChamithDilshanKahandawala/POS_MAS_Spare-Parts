@@ -1,7 +1,7 @@
 const path = require('path');
 const dotenv = require('dotenv');
 
-// Same pattern as backend/server.js: the NODE_ENV-specific file first
+// Same pattern as pos_backend/server.js: the NODE_ENV-specific file first
 // (dotenv never overrides an already-set var), then the plain .env as a
 // fallback for anything that file didn't define.
 const NODE_ENV = process.env.NODE_ENV || 'development';
@@ -28,6 +28,7 @@ const { startPayoutRunJob } = require('./services/payoutRuns');
 const { startMessageOutboxJob } = require('./services/messaging');
 const { startSellerStatsJob } = require('./services/sellerStats');
 const { startOpsAlertsJob, collectHealth } = require('./services/opsAlerts');
+const { startPosOrderBridgeJob } = require('./services/posOrderBridge');
 const { requestContext } = require('./middleware/requestContext');
 const { errorHandler } = require('./middleware/errorHandler');
 const logger = require('./utils/logger');
@@ -115,6 +116,7 @@ async function start() {
   startMessageOutboxJob();
   startSellerStatsJob();
   startOpsAlertsJob();
+  startPosOrderBridgeJob();
 }
 
 if (require.main === module) {

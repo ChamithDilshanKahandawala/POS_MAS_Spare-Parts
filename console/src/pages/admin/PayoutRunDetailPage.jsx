@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { ArrowLeft, Download, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeft, Download, ShieldCheck, X, AlertTriangle } from 'lucide-react';
 import {
   getPayoutRun, removeSellerFromPayoutRun, approvePayoutRun, getPayoutRunExportCsvBlob, markPayoutPaid, markPayoutFailed,
 } from '../../api/services';
@@ -125,6 +125,13 @@ export default function PayoutRunDetailPage() {
         </div>
       </div>
 
+      {run.skipped?.length > 0 && (
+        <div className="glass-card" role="alert" style={{ padding: '12px 16px', marginBottom: '16px', display: 'flex', gap: '10px', alignItems: 'center', fontSize: '13px', color: 'var(--accent-red)' }}>
+          <AlertTriangle size={16} />
+          {t('finance.payoutRunDetail.skippedSellerNotFound', { count: run.skipped.reduce((n, s) => n + s.entries.length, 0) })}
+        </div>
+      )}
+
       <div className="glass-card" style={{ padding: '20px', overflowX: 'auto' }}>
         <table className="data-table">
           <thead>
@@ -150,7 +157,7 @@ export default function PayoutRunDetailPage() {
                 <td style={{ fontWeight: 800 }}>{formatLKR(p.netCents)}</td>
                 <td><span className={`badge ${STATUS_BADGE[p.status]}`}>{t(`finance.payoutStatus.${p.status}`)}</span></td>
                 <td style={{ textAlign: 'right', display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                  {isDraft && p.status !== 'blocked' && p.status !== 'settled_internally' && (
+                  {isDraft && p.status !== 'blocked' && (
                     <button className="btn-secondary" style={{ padding: '6px 10px', fontSize: '12px' }} onClick={() => removeSeller(p.seller?._id)}>
                       <X size={12} /> {t('finance.payoutRunDetail.remove')}
                     </button>

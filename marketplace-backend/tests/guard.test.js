@@ -1,7 +1,7 @@
 // The startup guard calls process.exit(1) when it refuses — calling it
 // in-process would kill the test runner itself, so this spawns a real
 // child process per scenario and asserts on its exit code, exactly like
-// the manual proof already run by hand for backend/'s own loadDevEnv.js.
+// the manual proof already run by hand for pos_backend/'s own loadDevEnv.js.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');

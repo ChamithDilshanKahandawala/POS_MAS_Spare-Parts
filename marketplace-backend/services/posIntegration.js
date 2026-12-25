@@ -1,8 +1,10 @@
-// Milestone 4 — talks to one seller's connected POS (backend/'s
+// Milestone 4 — talks to one seller's connected POS (pos_backend/'s
 // GET /api/integration/products, a read-only feed) to list importable
 // products and keep linked listings' price/stock in sync. This service
 // NEVER sends the POS anything but GET requests — see fetchPosProducts,
-// the only function that calls out to it at all.
+// the only function that calls out to it at all. The one exception to
+// "the marketplace only reads from the POS" is the Apexora order bridge,
+// which lives entirely in services/posOrderBridge.js (not here).
 const Listing = require('../models/Listing');
 const Category = require('../models/Category');
 const Seller = require('../models/Seller');
@@ -11,8 +13,13 @@ const PosSyncRun = require('../models/PosSyncRun');
 const { decrypt } = require('./encryption');
 const { notify } = require('./notifications');
 
+// Overlap between syncs: the next sync asks for products changed since
+// (this sync's START − 2 minutes), so a product changed while a sync was
+// running — or on a POS clock a little behind ours — is never skipped.
+const SYNC_OVERLAP_MS = 2 * 60 * 1000;
+
 const CONSECUTIVE_FAILURES_BEFORE_NOTIFY = 3;
-const PAGE_LIMIT = 200; // matches backend/'s own MAX_LIMIT
+const PAGE_LIMIT = 200; // matches pos_backend/'s own MAX_LIMIT
 
 class PosFetchError extends Error {}
 
@@ -155,13 +162,17 @@ async function runSync(sellerId, trigger) {
   const seller = await Seller.findById(sellerId).select('+posConnection.encryptedKey');
   if (!seller || !seller.posConnection?.enabled) return null;
 
+  // Taken BEFORE anything is read from the POS (see SYNC_OVERLAP_MS).
+  const syncStartedAt = new Date();
   const run = await PosSyncRun.create({ seller: sellerId, trigger, status: 'running' });
   const errors = [];
   let productsChecked = 0;
   let listingsUpdated = 0;
 
   try {
-    const since = seller.posConnection.lastSuccessfulSyncAt || null;
+    // syncCursorAt (start − overlap of the last good sync) when we have
+    // one; older connections fall back to lastSuccessfulSyncAt once.
+    const since = seller.posConnection.syncCursorAt || seller.posConnection.lastSuccessfulSyncAt || null;
     const products = await fetchAllPosProducts(seller, { updatedSince: since });
     productsChecked = products.length;
 
@@ -201,10 +212,22 @@ async function runSync(sellerId, trigger) {
       }
     }
 
+    // Fix (found during the order-bridge design): the next sync used to
+    // ask for changes since this sync's END time, so a POS product changed
+    // while a sync was running was skipped until it changed again. The
+    // cursor is now this sync's START minus a small overlap.
+    // lastSuccessfulSyncAt keeps meaning "finished at" (shown in the
+    // console, and used by checkout's 30-minute staleness check).
+    seller.posConnection.syncCursorAt = new Date(syncStartedAt.getTime() - SYNC_OVERLAP_MS);
     seller.posConnection.lastSuccessfulSyncAt = new Date();
     seller.posConnection.consecutiveFailures = 0;
     seller.posConnection.failureNotified = false;
     await seller.save();
+
+    // Apexora order bridge: this sync has read the POS's stock as it was
+    // when the sync started, so any bridged order whose POS stock change
+    // happened before that no longer needs its marketplace hold.
+    await require('./posOrderBridge').releaseHoldsAfterSync(sellerId, syncStartedAt);
 
     run.status = 'success';
   } catch (err) {

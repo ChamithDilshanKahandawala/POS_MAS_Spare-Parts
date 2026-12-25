@@ -384,7 +384,22 @@ test('audit log CSV export returns csv content and a header row', async () => {
 
 // --- Settings ---
 
-test('settings PATCH by the owner is audited with before/after', async () => {
+test('settings PATCH needs a fresh step-up, like the other money-moving admin routes', async () => {
+  const res = await request(app)
+    .patch('/api/admin/settings')
+    .set('Authorization', `Bearer ${tokens.platformOwner}`)
+    .send({ supportEmail: 'no-step-up@apexora.test' });
+  assert.equal(res.status, 403);
+  assert.match(res.body.message, /confirm it's you/);
+  assert.equal(await AuditLog.countDocuments({ action: 'settings.update' }), 0);
+
+  const start = await request(app).post('/api/admin/step-up').set('Authorization', `Bearer ${tokens.platformOwner}`).send({ password: 'TestPass123!' });
+  assert.equal(start.status, 200);
+  const verify = await request(app).post('/api/admin/step-up/verify').set('Authorization', `Bearer ${tokens.platformOwner}`).send({ code: start.body.debugOtpCode });
+  assert.equal(verify.status, 200);
+});
+
+test('settings PATCH by the owner (after step-up) is audited with before/after', async () => {
   const res = await request(app)
     .patch('/api/admin/settings')
     .set('Authorization', `Bearer ${tokens.platformOwner}`)

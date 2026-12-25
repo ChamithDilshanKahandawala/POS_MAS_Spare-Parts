@@ -2,6 +2,7 @@ const Listing = require('../models/Listing');
 const Category = require('../models/Category');
 const Seller = require('../models/Seller');
 const SellerMember = require('../models/SellerMember');
+const { unlinkedPublishRefusal } = require('../services/posOrderBridge');
 const { getEffectiveCategory } = require('../services/categoryRules');
 const { countEverPublished, isSellerOnProbation } = require('../services/listingRules');
 const { toPublicListing } = require('../services/listingPublicView');
@@ -121,6 +122,10 @@ const approveListing = async (req, res) => {
   const hasRevision = !!listing.pendingRevision?.fields;
 
   if (listing.status === 'in_review') {
+    // Apexora order bridge: an unlinked listing can't go live while the
+    // seller's bridge is on.
+    const bridgeRefusal = await unlinkedPublishRefusal(listing);
+    if (bridgeRefusal) return res.status(409).json({ message: bridgeRefusal });
     const before = listing.toObject();
     listing.status = 'published';
     listing.publishedAt = new Date();
@@ -245,6 +250,10 @@ const reinstateListing = async (req, res) => {
   const listing = await Listing.findById(req.params.id);
   if (!listing) return res.status(404).json({ message: 'Listing not found' });
   if (listing.status !== 'suspended') return res.status(409).json({ message: `Cannot reinstate: listing is "${listing.status}", not suspended.` });
+  if (to === 'published') {
+    const bridgeRefusal = await unlinkedPublishRefusal(listing);
+    if (bridgeRefusal) return res.status(409).json({ message: bridgeRefusal });
+  }
 
   listing.status = to;
   listing.statusHistory.push({ from: 'suspended', to, by: req.user._id, at: new Date() });

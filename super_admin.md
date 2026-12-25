@@ -9,7 +9,7 @@ Here is a step-by-step walkthrough of what needs to be changed across your works
 ### Step 1: Update the User Model (Backend)
 First, we must tell MongoDB that `super_admin` is a valid role. 
 
-**File:** `backend/models/User.js`
+**File:** `pos_backend/models/User.js`
 ```javascript
 // Change this line:
 role: { type: String, enum: ['admin', 'staff', 'customer'], default: 'customer' },
@@ -23,7 +23,7 @@ role: { type: String, enum: ['super_admin', 'admin', 'staff', 'customer'], defau
 ### Step 2: Establish Middleware Permissions (Backend)
 We need to update our JWT protection logic so that a `super_admin` is inherently allowed to do everything an `admin` can do, plus introduce a new restriction *only* for the Super Admin.
 
-**File:** `backend/middleware/authMiddleware.js`
+**File:** `pos_backend/middleware/authMiddleware.js`
 ```javascript
 // 1. Update the existing adminOnly middleware:
 const adminOnly = (req, res, next) => {
@@ -49,7 +49,7 @@ module.exports = { protect, adminOnly, superAdminOnly, optionalAuth };
 ### Step 3: Secure the API Routes (Backend)
 Now you can restrict the highest-level operations to the Super Admin. For example, if you have a route to delete users or assign roles:
 
-**File:** `backend/routes/userRoutes.js`
+**File:** `pos_backend/routes/userRoutes.js`
 ```javascript
 const { protect, adminOnly, superAdminOnly } = require('../middleware/authMiddleware');
 
@@ -64,7 +64,7 @@ router.delete('/:id', protect, superAdminOnly, deleteUser);
 Currently, your frontend checks for the admin role like this: `user?.role === 'admin'`. We need to update these checks in your React components so the UI doesn't break for the Super Admin.
 
 **Files to search and update:** 
-`frontend/src/App.jsx`, `Sidebar.jsx`, `DashboardPage.jsx`, `AnalyticsPage.jsx`, `UsersPage.jsx`.
+`pos_frontend/src/App.jsx`, `Sidebar.jsx`, `DashboardPage.jsx`, `AnalyticsPage.jsx`, `UsersPage.jsx`.
 
 **Example Change:**
 ```jsx
@@ -83,7 +83,7 @@ Currently, your frontend checks for the admin role like this: `user?.role === 'a
 ### Step 5: Seeding the First Super Admin
 Since no one can promote a Super Admin (except a Super Admin), you need to inject the first one directly into the database. You can do this by running a small script or modifying your existing seed script:
 
-**File:** `backend/seedUsers.js`
+**File:** `pos_backend/seedUsers.js`
 ```javascript
 // Create the God Mode account
 const superAdminUser = new User({

@@ -18,6 +18,8 @@ const Notification = require('../models/Notification');
 const { saveFile } = require('../services/storage');
 const { createInvite } = require('../services/invites');
 const { seedCatalog } = require('./seedCatalog');
+const { seedCommissionDemo, setDevPayoutHold } = require('./seedCommissionDemo');
+const { deleteSellersCascade, deleteOrphanedSellerRecords } = require('./lib/deleteSellersCascade');
 
 // Same minimal-but-real file signatures tests/milestone1a.test.js uses —
 // enough for utils/fileType.js's magic-byte check to accept them as real
@@ -56,14 +58,19 @@ async function seed() {
   guardConfirmation();
   await connectDB();
 
+  // Sellers go together with everything that points at them (ledger
+  // entries, payouts, orders, listings…), then anything left over from
+  // sellers deleted before this existed — so no orphaned payable entry can
+  // break payout runs.
+  const removed = await deleteSellersCascade(await Seller.distinct('_id'));
+  const orphans = await deleteOrphanedSellerRecords();
   await Promise.all([
     User.deleteMany({ email: { $regex: /@apexora\.test$/ } }),
     SellerMember.deleteMany({}),
-    Seller.deleteMany({}),
     SellerApplication.deleteMany({}),
     Notification.deleteMany({}),
   ]);
-  console.log('🧹 Cleared previous seed data.');
+  console.log(`🧹 Cleared previous seed data (sellers and their records: ${JSON.stringify(removed)}; orphaned records of ${orphans.sellerIds.length} already-deleted seller(s): ${JSON.stringify(orphans.counts)}).`);
 
   const owner = await makeUser({ name: 'Platform Owner', email: 'owner@apexora.test', platformRole: 'platform_owner' });
   const staff = await makeUser({ name: 'Platform Staff', email: 'staff@apexora.test', platformRole: 'platform_staff' });
@@ -211,6 +218,8 @@ async function seed() {
   ]);
 
   const { categoryCount, makeCount } = await seedCatalog();
+  const holdDays = await setDevPayoutHold();
+  const demo = await seedCommissionDemo({ seller: sellerB, customer });
 
   console.log('\n✅ Milestone 2 seed complete.');
   console.log('-----------------------------------------------------------');
@@ -222,6 +231,8 @@ async function seed() {
   console.log(`Seller B owner:        ${sellerBOwner.email}   (store: ${sellerB.name}, active, bank verified, id: ${sellerB._id})`);
   console.log(`Seller C owner:        ${sellerCOwner.email}   (store: ${sellerC.name}, suspended, id: ${sellerC._id})`);
   console.log(`Customer:               ${customer.email}`);
+  console.log(`Commission demo:        ${demo.category.slug} at ${demo.category.commissionRateBps / 100}% — delivered order ${demo.sellerOrder.orderNumber} (Partner Store), commission Rs. ${(demo.expectedCommissionCents / 100).toFixed(2)}, already matured (payable)`);
+  console.log(`Payout hold:            ${holdDays} days (minimum allowed by the seeded return windows)`);
   console.log(`Pending applications:   ${applications.map((a) => a.storeName).join(', ')}`);
   console.log(`Pending staff invite:   new-staff-invite@apexora.test -> /invite/${staffInviteToken} (store: ${sellerA.name})`);
   console.log(`Catalog:                ${categoryCount} categories, ${makeCount} vehicle makes seeded (STARTER lists — see the report for review)`);

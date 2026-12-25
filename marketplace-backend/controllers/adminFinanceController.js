@@ -5,6 +5,16 @@ const { logAction } = require('../services/auditLog');
 const { listCodNotReceived } = require('../services/remittance');
 const { getPlatformSettings } = require('../services/platformSettings');
 
+// The store's shown name: its display name when it has one, else its store
+// name. displayName defaults to "" (not null), so $ifNull alone would
+// return the empty string and the finance tables showed blank sellers.
+const SELLER_NAME_EXPR = {
+  $let: {
+    vars: { display: { $trim: { input: { $ifNull: ['$seller.displayName', ''] } } } },
+    in: { $cond: [{ $gt: [{ $strLenCP: '$$display' }, 0] }, '$$display', { $ifNull: ['$seller.name', '$seller.legalName'] }] },
+  },
+};
+
 function startOfWeek(now) {
   const d = new Date(now);
   const day = (d.getDay() + 6) % 7; // Mon=0..Sun=6
@@ -42,7 +52,7 @@ const getOverview = async (req, res) => {
       { $limit: 10 },
       { $lookup: { from: 'sellers', localField: '_id', foreignField: '_id', as: 'seller' } },
       { $unwind: '$seller' },
-      { $project: { _id: 0, sellerId: '$_id', sellerName: { $ifNull: ['$seller.displayName', '$seller.name'] }, commissionCents: { $abs: '$commissionCents' } } },
+      { $project: { _id: 0, sellerId: '$_id', sellerName: SELLER_NAME_EXPR, commissionCents: { $abs: '$commissionCents' } } },
     ]),
     listCodNotReceived(settings.codNotReceivedAfterDays).then((rows) => rows.length),
     LedgerEntry.aggregate([
@@ -113,7 +123,7 @@ const listSellerBalances = async (req, res) => {
       $project: {
         _id: 0,
         sellerId: '$_id',
-        sellerName: { $ifNull: ['$seller.displayName', '$seller.name'] },
+        sellerName: SELLER_NAME_EXPR,
         settlementMode: '$seller.settlementMode',
         byStatus: 1,
       },

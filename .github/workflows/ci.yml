@@ -1,7 +1,7 @@
 name: CI
 
 # Apexora marketplace apps only (marketplace-backend, console, storefront).
-# The POS apps (backend/, frontend/, print-agent/) are not covered here.
+# The POS apps (pos_backend/, pos_frontend/, print-agent/) are not covered here.
 on:
   push:
     branches: [main]

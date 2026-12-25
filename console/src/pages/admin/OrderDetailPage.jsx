@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, User, Phone, MapPin, Store, FastForward, Banknote } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getAdminOrderDetail, cancelAdminOrder, moveAdminOrderOn, addAdminOrderNote } from '../../api/services';
+import { getAdminOrderDetail, cancelAdminOrder, moveAdminOrderOn, addAdminOrderNote, retryAdminOrderPosSend } from '../../api/services';
+import { PosBridgePanel } from '../../components/PosBridgeStatus';
 import { formatLKR } from '../../utils/formatLKR';
 import { formatDateTime } from '../../utils/formatDateTime';
 
@@ -28,10 +29,11 @@ export default function OrderDetailPage() {
   const [moveOnModal, setMoveOnModal] = useState(false);
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
+  const [posJobs, setPosJobs] = useState([]);
 
   const load = useCallback(() => {
     setLoading(true);
-    getAdminOrderDetail(id).then(({ data }) => setOrder(data.order)).catch(() => toast.error(t('common:error.generic'))).finally(() => setLoading(false));
+    getAdminOrderDetail(id).then(({ data }) => { setOrder(data.order); setPosJobs(data.posJobs || []); }).catch(() => toast.error(t('common:error.generic'))).finally(() => setLoading(false));
   }, [id, t]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -106,6 +108,8 @@ export default function OrderDetailPage() {
           {canCancel && <button className="btn-danger" onClick={() => setCancelModal(true)}>{t('orders.detail.actions.cancel')}</button>}
         </div>
       </div>
+
+      <PosBridgePanel order={order} onRetry={retryAdminOrderPosSend} onRetried={load} jobs={posJobs} />
 
       {order.refundNeeded && (
         <div className="glass-card" style={{ padding: '16px 18px', borderRadius: '12px', marginBottom: '16px', border: '1px solid #ef4444', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px' }}>

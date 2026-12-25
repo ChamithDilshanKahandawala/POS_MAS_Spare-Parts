@@ -98,6 +98,7 @@ const getStatus = async (req, res) => {
     keyLast4: conn.keyLast4 || '',
     lastSuccessfulSyncAt: conn.lastSuccessfulSyncAt || null,
     consecutiveFailures: conn.consecutiveFailures || 0,
+    orderBridgeEnabled: !!conn.orderBridgeEnabled,
     runs,
   });
 };

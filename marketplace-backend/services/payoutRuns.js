@@ -7,6 +7,7 @@ const SellerMember = require('../models/SellerMember');
 const { getPlatformSettings } = require('./platformSettings');
 const { notify } = require('./notifications');
 const { queueMessageSafely } = require('./messaging');
+const logger = require('../utils/logger');
 
 async function ownerUserId(sellerId) {
   const owner = await SellerMember.findOne({ seller: sellerId, role: 'seller_owner', status: 'active' }).select('user').lean();
@@ -27,15 +28,62 @@ function isoWeekKey(date) {
   return `${d.getUTCFullYear()}-W${String(weekNum).padStart(2, '0')}`;
 }
 
+// Every write that moves ledger entries between payable / in_payout / paid
+// goes through one transaction together with the payout record it points
+// to (rule: an entry is only ever 'paid' alongside a payout/settlement
+// record it is linked to).
+async function inTransaction(work) {
+  const session = await mongoose.startSession();
+  try {
+    let result;
+    await session.withTransaction(async () => { result = await work(session); });
+    return result;
+  } finally {
+    session.endSession();
+  }
+}
+
+// A payout action that isn't allowed in the run's or payout's current
+// state — errorHandler turns statusCode into the HTTP status.
+class PayoutConflict extends Error {
+  constructor(message) {
+    super(message);
+    this.statusCode = 409;
+  }
+}
+
+// Draft runs created before this release settled internal sellers the
+// moment the draft was created: their entries are already 'paid' and the
+// settlement's 'payout' ledger entry already exists.
+async function isLegacySettlement(payout, session) {
+  if (payout.status !== 'settled_internally') return false;
+  return !!(await LedgerEntry.exists({ payout: payout._id, type: 'payout' }).session(session));
+}
+
+// Mark paid / mark failed only once the owner has approved the run (the
+// console only offers them then; the API now enforces it too).
+async function assertRunApprovedFor(payoutId, session) {
+  const payout = await Payout.findById(payoutId).select('payoutRun').session(session).lean();
+  if (!payout) return false;
+  if (!(await PayoutRun.exists({ _id: payout.payoutRun, status: 'approved' }).session(session))) {
+    throw new PayoutConflict('Approve the payout run before marking its payouts paid or failed.');
+  }
+  return true;
+}
+
 function emptyTotals() {
   return { grossSalesCents: 0, commissionCents: 0, chargesCents: 0, adjustmentsCents: 0 };
 }
 
+// Every claimed entry must count toward the payout, or the payout's net
+// differs from what its entries add up to (QA: refunded returns were
+// claimed and marked paid without being deducted). Return entries count
+// against the line they reverse; anything else lands in adjustments.
 function addEntryToTotals(totals, entry) {
-  if (entry.type === 'sale') totals.grossSalesCents += entry.amountCents;
-  else if (entry.type === 'commission') totals.commissionCents += entry.amountCents;
-  else if (entry.type === 'refused_parcel_charge' || entry.type === 'delivery_fee_seller') totals.chargesCents += entry.amountCents;
-  else if (entry.type === 'adjustment') totals.adjustmentsCents += entry.amountCents;
+  if (entry.type === 'sale' || entry.type === 'return_refund') totals.grossSalesCents += entry.amountCents;
+  else if (entry.type === 'commission' || entry.type === 'return_commission_reversal') totals.commissionCents += entry.amountCents;
+  else if (entry.type === 'refused_parcel_charge' || entry.type === 'delivery_fee_seller' || entry.type === 'return_shipping') totals.chargesCents += entry.amountCents;
+  else totals.adjustmentsCents += entry.amountCents;
   return totals;
 }
 
@@ -97,6 +145,16 @@ async function attemptGenerate({ weekKey, createdBy, now, session }) {
      
     const payableEntries = await LedgerEntry.find({ seller: sellerId, status: 'payable' }).session(session);
 
+    // A seller that no longer exists can't be paid: leave its entries
+    // payable (never deleted), record them on the run and keep going —
+    // one orphaned entry must not stop every other seller's payout.
+    if (!seller) {
+      const ids = payableEntries.map((e) => e._id);
+      run.skipped.push({ seller: sellerId, entries: ids, reason: 'seller_not_found' });
+      logger.warn('payout run: skipped payable entries, seller not found', { weekKey, sellerId: String(sellerId), entryIds: ids.map(String) });
+      continue;
+    }
+
     const totals = payableEntries.reduce(addEntryToTotals, emptyTotals());
     const netCents = totals.grossSalesCents + totals.commissionCents + totals.chargesCents + totals.adjustmentsCents;
     const entryIds = payableEntries.map((e) => e._id);
@@ -128,22 +186,12 @@ async function attemptGenerate({ weekKey, createdBy, now, session }) {
 
     if (status === 'blocked') continue; // entries stay exactly as 'payable' — nothing claimed
 
-    if (status === 'settled_internally') {
-       
-      await LedgerEntry.updateMany(
-        { _id: { $in: entryIds }, status: 'payable' },
-        { $set: { status: 'paid', payout: payout._id } },
-        { session }
-      );
-       
-      await LedgerEntry.create([{
-        seller: sellerId, type: 'payout', amountCents: -netCents, payout: payout._id,
-        status: 'paid', availableAt: now, reason: 'Settled internally',
-      }], { session });
-      continue;
-    }
-
-    // Real payout, pending — claim the entries. The filter re-checking
+    // A draft never marks anything paid: real payouts AND internal
+    // settlements only claim their entries here (in_payout, linked to the
+    // payout). Internal settlements are settled when the run is approved
+    // (approveRun); removing a seller from the draft releases the claim.
+    //
+    // Claim the entries. The filter re-checking
     // status:'payable' at write time is what actually prevents "an entry
     // in two payouts" under a genuine race on a DIFFERENT week's
     // transaction reading stale data; combined with transaction snapshot
@@ -157,6 +205,7 @@ async function attemptGenerate({ weekKey, createdBy, now, session }) {
     );
   }
 
+  if (run.skipped.length) await run.save({ session });
   return run;
 }
 
@@ -174,26 +223,70 @@ async function getRunReview(runId) {
 // back to payable)." Only legal while the run is still 'draft' — once
 // approved the run is locked (checked by the controller before this is
 // even called, same as every other owner-only action's step-up check).
+// Any settlement mode: every entry the payout claimed goes back to
+// 'payable' and is unlinked, so the next run picks it up; the payout is
+// removed in the same transaction. Only a payout nobody has acted on yet
+// can be removed: one already paid or failed, or an internal settlement
+// the old code already settled, keeps its record.
+const REMOVABLE_STATUSES = ['in_payout', 'settled_internally', 'blocked'];
+
 async function removeSellerFromRun(runId, sellerId) {
-  const payout = await Payout.findOne({ payoutRun: runId, seller: sellerId });
-  if (!payout) return null;
-  if (payout.status === 'in_payout') {
+  return inTransaction(async (session) => {
+    // Checked as a write inside the transaction, so an approval running at
+    // the same moment conflicts with this instead of both succeeding.
+    const stillDraft = await PayoutRun.updateOne({ _id: runId, status: 'draft' }, { $currentDate: { updatedAt: true } }, { session });
+    if (!stillDraft.matchedCount) throw new PayoutConflict('This run is already approved and locked');
+    const payout = await Payout.findOne({ payoutRun: runId, seller: sellerId }).session(session);
+    if (!payout) return null;
+    if (!REMOVABLE_STATUSES.includes(payout.status)) {
+      throw new PayoutConflict(`This payout is already marked ${payout.status} and can't be removed from the run.`);
+    }
+    if (await isLegacySettlement(payout, session)) {
+      throw new PayoutConflict('This internal settlement was already settled when the run was created (before the update). Approve the run instead of removing the seller.');
+    }
     await LedgerEntry.updateMany(
-      { _id: { $in: payout.entries }, status: 'in_payout', payout: payout._id },
-      { $set: { status: 'payable' }, $unset: { payout: '' } }
+      { payout: payout._id, status: 'in_payout' },
+      { $set: { status: 'payable' }, $unset: { payout: '' } },
+      { session }
     );
-  }
-  await Payout.deleteOne({ _id: payout._id });
-  return payout;
+    await Payout.deleteOne({ _id: payout._id }, { session });
+    return payout;
+  });
 }
 
+// Locks the run. Internal settlements are settled here (no bank transfer):
+// their claimed entries become 'paid' together with the 'payout' ledger
+// entry and paidAt on the settlement record, in the same transaction.
 async function approveRun(runId, { approvedBy }) {
-  const run = await PayoutRun.findOneAndUpdate(
-    { _id: runId, status: 'draft' },
-    { $set: { status: 'approved', approvedBy, approvedAt: new Date() } },
-    { new: true }
-  );
-  return run; // null if already approved (or missing) — controller turns that into a 409/404
+  return inTransaction(async (session) => {
+    const run = await PayoutRun.findOneAndUpdate(
+      { _id: runId, status: 'draft' },
+      { $set: { status: 'approved', approvedBy, approvedAt: new Date() } },
+      { new: true, session }
+    );
+    if (!run) return null; // already approved (or missing) — controller turns that into a 409/404
+    const internal = await Payout.find({ payoutRun: run._id, status: 'settled_internally' }).session(session);
+    for (const p of internal) {
+      // An old-style draft already wrote this settlement's debit: never write a second one.
+      const legacy = await isLegacySettlement(p, session);
+      await LedgerEntry.updateMany(
+        { payout: p._id, status: 'in_payout' },
+        { $set: { status: 'paid' } },
+        { session }
+      );
+      if (!legacy) {
+        await LedgerEntry.create([{
+          seller: p.seller, type: 'payout', amountCents: -p.netCents, payout: p._id,
+          status: 'paid', availableAt: run.approvedAt, reason: 'Settled internally',
+        }], { session });
+      }
+      if (!p.paidAt) {
+        p.paidAt = run.approvedAt;
+        await p.save({ session });
+      }
+    }
+    return run;
+  });
 }
 
 // Part C.5 — the ONLY place a full bank account number is ever read for
@@ -219,24 +312,53 @@ async function buildBankExportRows(runId) {
   }));
 }
 
+// The run's bank-transfer payouts whose stored total isn't the sum of
+// their ledger entries — payouts generated before the refunded-return fix
+// claimed return entries without deducting them. Exporting one would
+// transfer the wrong amount, so the export refuses until each is marked
+// failed (its entries go back to payable and the next run recalculates).
+async function payoutsNotMatchingEntries(runId) {
+  const payouts = await Payout.find({ payoutRun: runId, status: 'in_payout' })
+    .populate('seller', 'name displayName')
+    .lean();
+  const mismatched = [];
+  for (const p of payouts) {
+    const [row] = await LedgerEntry.aggregate([
+      { $match: { _id: { $in: p.entries } } },
+      { $group: { _id: null, sum: { $sum: '$amountCents' }, n: { $sum: 1 } } },
+    ]);
+    const sum = row?.sum || 0;
+    if (sum !== p.netCents || (row?.n || 0) !== p.entries.length) {
+      mismatched.push({ payoutId: p._id, seller: p.seller?.displayName || p.seller?.name || String(p.seller), netCents: p.netCents, entriesSumCents: sum });
+    }
+  }
+  return mismatched;
+}
+
 // Part C.6 — success path. Entries -> 'paid', a 'payout' ledger entry
 // records the actual debit, seller notified.
 async function markPaid(payoutId, { bankReference, paidDate }) {
-  const payout = await Payout.findOneAndUpdate(
-    { _id: payoutId, status: 'in_payout' },
-    { $set: { status: 'paid', paidAt: paidDate || new Date(), paidReference: bankReference } },
-    { new: true }
-  );
+  const payout = await inTransaction(async (session) => {
+    if (!(await assertRunApprovedFor(payoutId, session))) return null;
+    const p = await Payout.findOneAndUpdate(
+      { _id: payoutId, status: 'in_payout' },
+      { $set: { status: 'paid', paidAt: paidDate || new Date(), paidReference: bankReference } },
+      { new: true, session }
+    );
+    if (!p) return null;
+    await LedgerEntry.updateMany(
+      { payout: p._id, status: 'in_payout' },
+      { $set: { status: 'paid' } },
+      { session }
+    );
+    await LedgerEntry.create([{
+      seller: p.seller, type: 'payout', amountCents: -p.netCents, payout: p._id,
+      status: 'paid', availableAt: p.paidAt, reason: `Paid — ref ${bankReference}`,
+    }], { session });
+    return p;
+  });
   if (!payout) return null;
 
-  await LedgerEntry.updateMany(
-    { _id: { $in: payout.entries }, status: 'in_payout' },
-    { $set: { status: 'paid' } }
-  );
-  await LedgerEntry.create({
-    seller: payout.seller, type: 'payout', amountCents: -payout.netCents, payout: payout._id,
-    status: 'paid', availableAt: payout.paidAt, reason: `Paid — ref ${bankReference}`,
-  });
   const ownerId = await ownerUserId(payout.seller);
   if (ownerId) {
     await notify({
@@ -256,21 +378,27 @@ async function markPaid(payoutId, { bankReference, paidDate }) {
 // NEXT run) and a 'payout_reversal' entry records that this attempt
 // didn't go through.
 async function markFailed(payoutId, { reason }) {
-  const payout = await Payout.findOneAndUpdate(
-    { _id: payoutId, status: 'in_payout' },
-    { $set: { status: 'failed', failedAt: new Date(), failedReason: reason } },
-    { new: true }
-  );
+  const payout = await inTransaction(async (session) => {
+    if (!(await assertRunApprovedFor(payoutId, session))) return null;
+    const p = await Payout.findOneAndUpdate(
+      { _id: payoutId, status: 'in_payout' },
+      { $set: { status: 'failed', failedAt: new Date(), failedReason: reason } },
+      { new: true, session }
+    );
+    if (!p) return null;
+    await LedgerEntry.updateMany(
+      { payout: p._id, status: 'in_payout' },
+      { $set: { status: 'payable' }, $unset: { payout: '' } },
+      { session }
+    );
+    await LedgerEntry.create([{
+      seller: p.seller, type: 'payout_reversal', amountCents: p.netCents, payout: p._id,
+      status: 'paid', availableAt: new Date(), reason: `Payout failed: ${reason}`,
+    }], { session });
+    return p;
+  });
   if (!payout) return null;
 
-  await LedgerEntry.updateMany(
-    { _id: { $in: payout.entries }, status: 'in_payout', payout: payout._id },
-    { $set: { status: 'payable' }, $unset: { payout: '' } }
-  );
-  await LedgerEntry.create({
-    seller: payout.seller, type: 'payout_reversal', amountCents: payout.netCents, payout: payout._id,
-    status: 'paid', availableAt: new Date(), reason: `Payout failed: ${reason}`,
-  });
   const ownerId = await ownerUserId(payout.seller);
   if (ownerId) {
     await notify({
@@ -321,6 +449,6 @@ function stopPayoutRunJob() {
 
 module.exports = {
   isoWeekKey, generateDraftRun, getRunReview, removeSellerFromRun,
-  approveRun, buildBankExportRows, markPaid, markFailed,
+  approveRun, buildBankExportRows, payoutsNotMatchingEntries, markPaid, markFailed, PayoutConflict,
   startPayoutRunJob, stopPayoutRunJob, checkAndGenerateWeeklyRun,
 };

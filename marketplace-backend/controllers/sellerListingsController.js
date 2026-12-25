@@ -9,6 +9,7 @@ const { needsReview, commissionPreview, CONTENT_FIELDS } = require('../services/
 const { logAction } = require('../services/auditLog');
 const { clampLimit } = require('../utils/pagination');
 const { deleteFile } = require('../services/storage');
+const { unlinkedPublishRefusal } = require('../services/posOrderBridge');
 
 const MAX_LISTINGS_LIMIT = 100;
 const STATUSES_FOR_COUNTS = ['draft', 'in_review', 'published', 'rejected', 'hidden', 'suspended'];
@@ -283,6 +284,10 @@ const submitListing = async (req, res) => {
   if (problems.length > 0) return res.json({ listing, problems });
 
   const seller = await Seller.findById(req.sellerId).lean();
+  // Apexora order bridge: an unlinked listing can't go live (or into the
+  // review queue that leads there) while the bridge is on.
+  const bridgeRefusal = await unlinkedPublishRefusal(listing, seller);
+  if (bridgeRefusal) return res.status(409).json({ message: bridgeRefusal });
   const reviewRequired = await needsReview({ seller, effective: resolved.effective, categoryChanged: false });
 
   const from = listing.status;
@@ -312,6 +317,10 @@ function hideShowHandler(action, from, to) {
     const listing = await Listing.findOne({ _id: req.params.id, seller: req.sellerId });
     if (!listing) return res.status(404).json({ message: 'Listing not found' });
     if (listing.status !== from) return res.status(409).json({ message: `Cannot ${action}: listing is "${listing.status}", not "${from}".` });
+    if (to === 'published') {
+      const bridgeRefusal = await unlinkedPublishRefusal(listing);
+      if (bridgeRefusal) return res.status(409).json({ message: bridgeRefusal });
+    }
 
     listing.status = to;
     listing.statusHistory.push({ from, to, by: req.user._id, at: new Date() });

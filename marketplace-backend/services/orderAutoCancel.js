@@ -6,7 +6,8 @@
 // passed its deadline.
 const SellerOrder = require('../models/SellerOrder');
 const SellerMember = require('../models/SellerMember');
-const { release } = require('./stockReservation');
+const { releaseActiveLines } = require('./stockReservation');
+const posOrderBridge = require('./posOrderBridge');
 const { notify } = require('./notifications');
 
 const INTERVAL_MS = 15 * 60 * 1000; // every 15 minutes — fine-grained enough against an hours-long deadline
@@ -59,13 +60,11 @@ async function cancelOverdue() {
     // sellerOrdersController.js's cancelled branch.
     if (order.paymentMethod !== 'cod') order.refundNeeded = true;
     order.statusHistory.push({ from, to: 'cancelled', by: null, reason: order.cancelReason, at: new Date() });
-    for (const item of order.items) {
-      if (item.reservationStatus === 'active') {
-        await release(item.listing, item.qty);
-        item.reservationStatus = 'released';
-      }
-    }
     await order.save();
+    // Atomic per-line release, kept for a bridged order the POS already
+    // has (services/posOrderBridge.js onOrderCancelled).
+    const { releaseNow } = await posOrderBridge.onOrderCancelled(order);
+    if (releaseNow) await releaseActiveLines(order);
 
     const ownerId = await ownerUserId(order.seller);
     await Promise.all([

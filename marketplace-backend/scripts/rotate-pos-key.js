@@ -17,22 +17,34 @@ const Seller = require('../models/Seller');
 const { encrypt, decrypt, isCurrentKey } = require('../services/encryption');
 
 async function rotatePosKeys() {
-  const sellers = await Seller.find({ 'posConnection.encryptedKey': { $nin: [null, ''] } }).select('+posConnection.encryptedKey name');
+  // Both stored keys: the product-feed key and (Apexora order bridge) the
+  // separate orders key. Counts are per key, not per seller.
+  const FIELDS = [['encryptedKey', 'POS key'], ['encryptedOrdersKey', 'POS orders key']];
+  const sellers = await Seller.find({
+    $or: FIELDS.map(([f]) => ({ [`posConnection.${f}`]: { $nin: [null, ''] } })),
+  }).select('+posConnection.encryptedKey +posConnection.encryptedOrdersKey name');
+  let checked = 0;
   let rotated = 0;
   let failed = 0;
   for (const seller of sellers) {
-    const stored = seller.posConnection.encryptedKey;
-    if (isCurrentKey(stored)) continue;
-    try {
-      seller.posConnection.encryptedKey = encrypt(decrypt(stored));
-      await seller.save();
-      rotated += 1;
-    } catch (err) {
-      failed += 1;
-      console.error(`Could not re-encrypt the POS key for ${seller.name}: ${err.message}`);
+    let changed = false;
+    for (const [field, label] of FIELDS) {
+      const stored = seller.posConnection[field];
+      if (!stored) continue;
+      checked += 1;
+      if (isCurrentKey(stored)) continue;
+      try {
+        seller.posConnection[field] = encrypt(decrypt(stored));
+        changed = true;
+        rotated += 1;
+      } catch (err) {
+        failed += 1;
+        console.error(`Could not re-encrypt the ${label} for ${seller.name}: ${err.message}`);
+      }
     }
+    if (changed) await seller.save();
   }
-  return { checked: sellers.length, rotated, failed };
+  return { checked, rotated, failed };
 }
 
 if (require.main === module) {

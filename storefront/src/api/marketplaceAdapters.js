@@ -11,7 +11,7 @@ export function localizedPick(field, lang) {
 
 // Maps a marketplace listing (controllers/publicListingsController.js's
 // shape) onto the SAME product shape every existing storefront component
-// already consumes (backend/models/Product.js's shape, as read through
+// already consumes (pos_backend/models/Product.js's shape, as read through
 // src/api/services.js's getProducts/getProductById) — so ProductCard,
 // ProductGrid, ProductImage, CartContext, CheckoutPage etc. need zero
 // changes to render a marketplace listing. Marketplace-only data that has

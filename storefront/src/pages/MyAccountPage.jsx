@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
-import { User, MapPin, Car, Plus, Trash2, Star, Check } from 'lucide-react';
+import { User, MapPin, Car, Plus, Trash2, Star, Check, Pencil } from 'lucide-react';
 import {
   getCustomerProfile, updateCustomerProfile,
   getCustomerAddresses, createCustomerAddress, updateCustomerAddress, deleteCustomerAddress,
@@ -72,7 +72,10 @@ function AddressesTab() {
   const { t } = useTranslation(['account', 'common']);
   const [addresses, setAddresses] = useState(null);
   const [adding, setAdding] = useState(false);
+  // null = adding a new address; an id = editing that address in the same form.
+  const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState({ label: '', line1: '', line2: '', city: '', district: '', landmark: '', phone: '' });
+  const emptyForm = { label: '', line1: '', line2: '', city: '', district: '', landmark: '', phone: '' };
 
   const load = useCallback(() => {
     getCustomerAddresses().then(({ data }) => setAddresses(data.addresses)).catch(() => toast.error(t('common:error.generic')));
@@ -83,14 +86,30 @@ function AddressesTab() {
   const submit = async (e) => {
     e.preventDefault();
     try {
-      await createCustomerAddress(form);
-      toast.success(t('addresses.added'));
-      setAdding(false);
-      setForm({ label: '', line1: '', line2: '', city: '', district: '', landmark: '', phone: '' });
+      if (editingId) {
+        await updateCustomerAddress(editingId, form);
+        toast.success(t('addresses.updated'));
+      } else {
+        await createCustomerAddress(form);
+        toast.success(t('addresses.added'));
+      }
+      closeForm();
       load();
     } catch (err) {
       toast.error(err.response?.data?.message || t('common:error.generic'));
     }
+  };
+
+  const startEdit = (a) => {
+    setEditingId(a._id);
+    setForm({ label: a.label || '', line1: a.line1 || '', line2: a.line2 || '', city: a.city || '', district: a.district || '', landmark: a.landmark || '', phone: a.phone || '' });
+    setAdding(true);
+  };
+
+  const closeForm = () => {
+    setAdding(false);
+    setEditingId(null);
+    setForm(emptyForm);
   };
 
   const makeDefault = async (id) => {
@@ -135,7 +154,10 @@ function AddressesTab() {
                 <Star size={12} /> {t('addresses.makeDefault')}
               </button>
             )}
-            <button className="btn-danger" style={{ padding: '6px 10px', fontSize: '11px' }} onClick={() => remove(a._id)}>
+            <button className="btn-secondary" style={{ padding: '6px 10px', fontSize: '11px' }} onClick={() => startEdit(a)}>
+              <Pencil size={12} /> {t('addresses.edit')}
+            </button>
+            <button className="btn-danger" style={{ padding: '6px 10px', fontSize: '11px' }} onClick={() => remove(a._id)} aria-label={t('addresses.delete')} title={t('addresses.delete')}>
               <Trash2 size={12} />
             </button>
           </div>
@@ -159,7 +181,7 @@ function AddressesTab() {
           <input className="input-field" placeholder={t('addresses.landmark')} value={form.landmark} onChange={(e) => setForm((f) => ({ ...f, landmark: e.target.value }))} />
           <input className="input-field" placeholder={t('addresses.phone')} required value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} />
           <div style={{ display: 'flex', gap: '10px' }}>
-            <button type="button" className="btn-secondary" onClick={() => setAdding(false)}>{t('common:cancel')}</button>
+            <button type="button" className="btn-secondary" onClick={closeForm}>{t('common:cancel')}</button>
             <button type="submit" className="btn-primary">{t('addresses.save')}</button>
           </div>
         </form>

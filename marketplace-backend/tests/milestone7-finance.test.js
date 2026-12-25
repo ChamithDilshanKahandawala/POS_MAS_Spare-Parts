@@ -12,7 +12,7 @@ const {
 const { postDeliveryLedgerEntries } = require('../services/ledger');
 const { runSweep: runLedgerMaturitySweep } = require('../services/ledgerMaturity');
 const { processRemittanceUpload } = require('../services/remittance');
-const { isoWeekKey, generateDraftRun } = require('../services/payoutRuns');
+const { isoWeekKey, generateDraftRun, approveRun } = require('../services/payoutRuns');
 
 const name = (en) => ({ en, si: '', ta: '' });
 const idemKey = () => `idem7-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -30,6 +30,25 @@ let platformOwnerUser;
 // pack -> ship -> deliver) — exactly what a seller clicking through the
 // console would do. Returns the sellerOrder doc (fresh from the DB,
 // post-delivery, so ledgerPostedAt/deliveredAt are populated).
+// The rule every payout path must keep: an entry is only 'paid' when it
+// points at a payout/settlement record that exists.
+async function assertNoPaidWithoutPayout() {
+  const paid = await LedgerEntry.find({ status: 'paid' }).select('payout type').lean();
+  const ids = [...new Set(paid.filter((e) => e.payout).map((e) => String(e.payout)))];
+  const existing = new Set((await Payout.find({ _id: { $in: ids } }).select('_id').lean()).map((p) => String(p._id)));
+  const bad = paid.filter((e) => !e.payout || !existing.has(String(e.payout)));
+  assert.equal(bad.length, 0, `paid entries without a payout record: ${bad.map((e) => `${e._id}/${e.type}`).join(', ')}`);
+}
+
+// A matured (payable) order for a seller, ready for a payout run.
+async function payableOrder(sellerToken, sellerId, listingId) {
+  const so = await placeAndDeliver({ sellerToken, sellerId, customerToken: tokens.customer, listingId });
+  await SellerOrder.updateOne({ _id: so._id }, { $set: { codMatched: true, codMatchedAt: new Date() } });
+  await LedgerEntry.updateMany({ sellerOrder: so._id }, { $set: { availableAt: new Date(Date.now() - 1000) } });
+  await runLedgerMaturitySweep();
+  return so;
+}
+
 async function placeAndDeliver({ sellerToken, sellerId, customerToken, listingId, qty = 1 }) {
   const placed = await request(app).post('/api/customer/orders').set('Authorization', `Bearer ${customerToken}`).send({
     addressId: addrCustomer,
@@ -333,7 +352,7 @@ test('payout run generation matches a hand-written table to the cent: blocked (u
   // Hand-written expected table (integer cents):
   //   Seller A: sale +100000, commission -5000           -> net 95000, bank-verified payout mode -> in_payout
   //   Seller U: sale +50000,  commission -2500            -> net 47500, NO verified bank           -> blocked, stays payable
-  //   Seller I: sale +60000,  commission -3000            -> net 57000, settlementMode internal     -> settled_internally, entries -> paid
+  //   Seller I: sale +60000,  commission -3000            -> net 57000, settlementMode internal     -> settled_internally; entries only claimed (in_payout) until approval
   const run = await generateDraftRun({ createdBy: platformOwnerUser._id });
   const payouts = await Payout.find({ payoutRun: run._id }).lean();
   const byS = (id) => payouts.find((p) => String(p.seller) === String(id));
@@ -355,9 +374,12 @@ test('payout run generation matches a hand-written table to the cent: blocked (u
   const pI = byS(sellerInternal._id);
   assert.equal(pI.status, 'settled_internally');
   assert.equal(pI.netCents, 57000);
+  // A draft never marks anything paid: the internal settlement's entries are
+  // claimed and linked, and only settled when the run is approved.
   const iEntries = await LedgerEntry.find({ sellerOrder: soI._id }).lean();
-  assert.ok(iEntries.every((e) => e.status === 'paid'));
-  assert.equal(await LedgerEntry.countDocuments({ seller: sellerInternal._id, type: 'payout' }), 1);
+  assert.ok(iEntries.every((e) => e.status === 'in_payout' && String(e.payout) === String(pI._id)));
+  assert.equal(await LedgerEntry.countDocuments({ seller: sellerInternal._id, type: 'payout' }), 0);
+  await assertNoPaidWithoutPayout();
 
   global.__m7Run = run; // reused by the approve/export/mark-paid tests below
   global.__m7SellerAOrder = soA;
@@ -418,6 +440,15 @@ test('approving a run locks it; bank export requires step-up, is audited, and on
   assert.equal(approved.status, 200);
   assert.equal(approved.body.run.status, 'approved');
 
+  // Approval settles the internal settlement in the same transaction: its
+  // entries become paid, linked to the settlement payout, with one 'payout' entry.
+  const pI = await Payout.findOne({ payoutRun: run._id, seller: sellerInternal._id }).lean();
+  const iEntries = await LedgerEntry.find({ _id: { $in: pI.entries } }).lean();
+  assert.ok(iEntries.length > 0 && iEntries.every((e) => e.status === 'paid' && String(e.payout) === String(pI._id)));
+  assert.equal(await LedgerEntry.countDocuments({ payout: pI._id, type: 'payout', amountCents: -pI.netCents }), 1);
+  assert.ok(pI.paidAt);
+  await assertNoPaidWithoutPayout();
+
   const secondApprove = await request(app).post(`/api/admin/finance/payout-runs/${run._id}/approve`).set('Authorization', `Bearer ${tokens.platformOwner}`);
   assert.equal(secondApprove.status, 409);
 
@@ -427,6 +458,7 @@ test('approving a run locks it; bank export requires step-up, is audited, and on
   const csvRes = await request(app).get(`/api/admin/finance/payout-runs/${run._id}/export.csv`).set('Authorization', `Bearer ${tokens.platformOwner}`);
   assert.equal(csvRes.status, 200);
   assert.match(csvRes.text, /1112223334/); // the FULL account number, only ever here
+  assert.match(csvRes.text, /^Seller A,/m); // store name, although Seller A has no displayName
   assert.doesNotMatch(csvRes.text, /Seller Unverified/); // blocked — never exported
   assert.doesNotMatch(csvRes.text, /Seller Internal/); // settled internally — never a bank transfer
 
@@ -464,6 +496,7 @@ test('mark paid moves entries to paid and creates a payout entry; mark failed mo
   await LedgerEntry.updateMany({ sellerOrder: soFail._id }, { $set: { availableAt: new Date(Date.now() - 1000) } });
   await runLedgerMaturitySweep();
   const failRun = await generateDraftRun({ now: new Date(Date.now() + 1000 * 60 * 60 * 24 * 800) });
+  await approveRun(failRun._id, { approvedBy: platformOwnerUser._id }); // mark paid/failed only on an approved run
   const payoutB = await Payout.findOne({ payoutRun: failRun._id, seller: sellerB._id }).lean();
 
   const failedRes = await request(app).post(`/api/admin/finance/payouts/${payoutB._id}/mark-failed`)
@@ -631,4 +664,165 @@ test('payoutHoldDays: 0 is allowed in test/development but rejected outside it',
 
   // Leave a sane, real value behind rather than 0.
   await request(app).patch('/api/admin/settings').set('Authorization', `Bearer ${tokens.platformOwner}`).send({ payoutHoldDays: 7 });
+});
+
+test('with a stored payout hold that is no longer valid, every settings save is refused until the hold is raised in the same save', async () => {
+  // As production after deploy: the schema default 3 is below the 7-day return window.
+  const sevenDay = await Category.create({
+    name: name('Seven Day Window'), slug: 'seven-day-window-m7', depth: 0, active: true,
+    returnPolicy: { returnable: true, windowDays: 7 },
+  });
+  await PlatformSettings.updateOne({ _id: 'platform-settings' }, { $set: { payoutHoldDays: 3 } });
+  const before = (await PlatformSettings.findById('platform-settings').lean()).courierName;
+
+  const withoutHold = await request(app).patch('/api/admin/settings').set('Authorization', `Bearer ${tokens.platformOwner}`).send({ courierName: 'QA Courier' });
+  assert.equal(withoutHold.status, 400);
+  assert.match(withoutHold.body.message, /at least 7.*same save/);
+  assert.equal((await PlatformSettings.findById('platform-settings').lean()).courierName, before);
+
+  const raised = await request(app).patch('/api/admin/settings').set('Authorization', `Bearer ${tokens.platformOwner}`).send({ courierName: 'QA Courier', payoutHoldDays: 7 });
+  assert.equal(raised.status, 200);
+  assert.equal(raised.body.settings.payoutHoldDays, 7);
+  assert.equal(raised.body.settings.courierName, 'QA Courier');
+
+  const later = await request(app).patch('/api/admin/settings').set('Authorization', `Bearer ${tokens.platformOwner}`).send({ courierName: before || 'Transexpress' });
+  assert.equal(later.status, 200);
+  await Category.deleteOne({ _id: sevenDay._id });
+});
+
+test('finance shows the store name when a seller has no display name (overview and balances)', async () => {
+  // Every seller in this file was created without a displayName (schema default "").
+  const balances = await request(app).get('/api/admin/finance/sellers').set('Authorization', `Bearer ${tokens.platformOwner}`);
+  assert.equal(balances.status, 200);
+  assert.ok(balances.body.sellers.length > 0);
+  for (const row of balances.body.sellers) assert.ok(row.sellerName && row.sellerName.trim(), `blank name for seller ${row.sellerId}`);
+  assert.equal(balances.body.sellers.find((r) => String(r.sellerId) === String(sellerA._id)).sellerName, 'Seller A');
+
+  const overview = await request(app).get('/api/admin/finance/overview').set('Authorization', `Bearer ${tokens.platformOwner}`);
+  assert.equal(overview.status, 200);
+  assert.ok(overview.body.commissionBySeller.length > 0);
+  for (const row of overview.body.commissionBySeller) assert.ok(row.sellerName && row.sellerName.trim(), 'blank name in commission by seller');
+
+  await Seller.updateOne({ _id: sellerA._id }, { $set: { displayName: 'Seller A Display' } });
+  const withDisplay = await request(app).get('/api/admin/finance/sellers').set('Authorization', `Bearer ${tokens.platformOwner}`);
+  assert.equal(withDisplay.body.sellers.find((r) => String(r.sellerId) === String(sellerA._id)).sellerName, 'Seller A Display');
+  await Seller.updateOne({ _id: sellerA._id }, { $set: { displayName: '' } });
+
+});
+
+// --- Excluding a seller from a draft run (QA re-test bug: an internally-settled
+// seller's entries stayed 'paid' with no payout record) ---
+
+const weeksAhead = (n) => new Date(Date.now() + n * 7 * 24 * 60 * 60 * 1000);
+
+test('excluding an internally-settled seller from a draft puts their entries back to payable, and the next run settles them once', async () => {
+  await PlatformSettings.updateOne({ _id: 'platform-settings' }, { $set: { minimumPayoutCents: 1000 } });
+  const so = await payableOrder(tokens.iOwner, sellerInternal._id, listingInternal._id);
+  const run1 = await generateDraftRun({ now: weeksAhead(300) });
+  const p1 = await Payout.findOne({ payoutRun: run1._id, seller: sellerInternal._id }).lean();
+  assert.equal(p1.status, 'settled_internally');
+  const net = p1.netCents;
+
+  const removed = await request(app).delete(`/api/admin/finance/payout-runs/${run1._id}/sellers/${sellerInternal._id}`).set('Authorization', `Bearer ${tokens.platformOwner}`);
+  assert.equal(removed.status, 200);
+  const entries = await LedgerEntry.find({ sellerOrder: so._id }).lean();
+  assert.ok(entries.length > 0 && entries.every((e) => e.status === 'payable' && !e.payout), JSON.stringify(entries.map((e) => [e.type, e.status, e.payout])));
+  assert.equal(await LedgerEntry.countDocuments({ payout: p1._id }), 0);
+  assert.equal(await Payout.countDocuments({ _id: p1._id }), 0);
+  await assertNoPaidWithoutPayout();
+
+  // Picked up by the next run, settled once on approval, nothing counted twice.
+  const run2 = await generateDraftRun({ now: weeksAhead(301) });
+  const p2 = await Payout.findOne({ payoutRun: run2._id, seller: sellerInternal._id }).lean();
+  assert.equal(p2.netCents, net);
+  assert.ok(entries.every((e) => p2.entries.map(String).includes(String(e._id))));
+  await approveRun(run2._id, { approvedBy: platformOwnerUser._id });
+  const settled = await LedgerEntry.find({ sellerOrder: so._id }).lean();
+  assert.ok(settled.every((e) => e.status === 'paid' && String(e.payout) === String(p2._id)));
+  assert.equal(await LedgerEntry.countDocuments({ payout: p2._id, type: 'payout' }), 1);
+  await assertNoPaidWithoutPayout();
+});
+
+test('exclude a bank-transfer seller, then the next run includes them again: same totals, nothing counted twice', async () => {
+  const so = await payableOrder(tokens.bOwner, sellerB._id, listingB._id);
+  const before = await LedgerEntry.aggregate([{ $match: { seller: sellerB._id, status: 'payable' } }, { $group: { _id: null, sum: { $sum: '$amountCents' }, n: { $sum: 1 } } }]);
+  const run1 = await generateDraftRun({ now: weeksAhead(310) });
+  const p1 = await Payout.findOne({ payoutRun: run1._id, seller: sellerB._id }).lean();
+  assert.equal(p1.status, 'in_payout');
+  assert.equal(p1.netCents, before[0].sum);
+
+  const removed = await request(app).delete(`/api/admin/finance/payout-runs/${run1._id}/sellers/${sellerB._id}`).set('Authorization', `Bearer ${tokens.platformOwner}`);
+  assert.equal(removed.status, 200);
+  const entries = await LedgerEntry.find({ sellerOrder: so._id }).lean();
+  assert.ok(entries.every((e) => e.status === 'payable' && !e.payout));
+  await assertNoPaidWithoutPayout();
+
+  const run2 = await generateDraftRun({ now: weeksAhead(311) });
+  const p2 = await Payout.findOne({ payoutRun: run2._id, seller: sellerB._id }).lean();
+  assert.equal(p2.netCents, before[0].sum, 'same total as before the exclusion');
+  assert.equal(p2.entries.length, before[0].n, 'every entry exactly once');
+  assert.ok((await LedgerEntry.find({ sellerOrder: so._id }).lean()).every((e) => e.status === 'in_payout' && String(e.payout) === String(p2._id)), 'this order\'s entries are claimed once, by the new payout only');
+
+  // Mark failed (on the approved run) leaves the entries payable (unlinked) so a later run can pay them.
+  await approveRun(run2._id, { approvedBy: platformOwnerUser._id });
+  const failed = await request(app).post(`/api/admin/finance/payouts/${p2._id}/mark-failed`).set('Authorization', `Bearer ${tokens.platformOwner}`).send({ reason: 'QA bank rejected' });
+  assert.equal(failed.status, 200);
+  assert.ok((await LedgerEntry.find({ _id: { $in: p2.entries } }).lean()).every((e) => e.status === 'payable' && !e.payout));
+  const run3 = await generateDraftRun({ now: weeksAhead(312) });
+  const p3 = await Payout.findOne({ payoutRun: run3._id, seller: sellerB._id }).lean();
+  assert.equal(p3.netCents, before[0].sum);
+  await approveRun(run3._id, { approvedBy: platformOwnerUser._id });
+  const paid = await request(app).post(`/api/admin/finance/payouts/${p3._id}/mark-paid`).set('Authorization', `Bearer ${tokens.platformOwner}`).send({ bankReference: 'QA-REF-3' });
+  assert.equal(paid.status, 200);
+  assert.ok((await LedgerEntry.find({ _id: { $in: p3.entries } }).lean()).every((e) => e.status === 'paid' && String(e.payout) === String(p3._id)));
+  await assertNoPaidWithoutPayout();
+});
+
+// --- A payable entry whose seller no longer exists (QA re-test bug: run creation crashed with a 500) ---
+
+test('creating a run with an orphaned payable entry succeeds, skips it, reports it on the run and leaves it payable', async () => {
+  const ghostSeller = new mongoose.Types.ObjectId();
+  const [orphan] = await LedgerEntry.create([{ seller: ghostSeller, type: 'adjustment', amountCents: 500000, status: 'payable', availableAt: new Date(Date.now() - 1000), reason: 'QA orphan' }]);
+  await payableOrder(tokens.bOwner, sellerB._id, listingB._id);
+
+  const run = await generateDraftRun({ now: weeksAhead(320) });
+  assert.ok(run && run._id, 'run created, no crash');
+  const saved = await PayoutRun.findById(run._id).lean();
+  assert.equal(saved.skipped.length, 1);
+  assert.equal(String(saved.skipped[0].seller), String(ghostSeller));
+  assert.deepEqual(saved.skipped[0].entries.map(String), [String(orphan._id)]);
+  assert.equal(saved.skipped[0].reason, 'seller_not_found');
+  assert.equal((await LedgerEntry.findById(orphan._id).lean()).status, 'payable', 'not deleted, not claimed');
+  assert.ok(await Payout.exists({ payoutRun: run._id, seller: sellerB._id }), 'other sellers are still paid out');
+
+  const review = await request(app).get(`/api/admin/finance/payout-runs/${run._id}`).set('Authorization', `Bearer ${tokens.platformOwner}`);
+  assert.equal(review.status, 200);
+  assert.equal(review.body.run.skipped[0].entries.length, 1);
+  await LedgerEntry.deleteOne({ _id: orphan._id });
+});
+
+// --- Refunded returns in a payout (found by scripts/check-payout-integrity.js:
+// return entries were claimed and marked paid but left out of the payout total) ---
+
+test('a payout counts refunded-return entries: net equals the sum of every claimed entry', async () => {
+  const so = await payableOrder(tokens.bOwner, sellerB._id, listingB._id);
+  const base = { seller: sellerB._id, sellerOrder: so._id, status: 'payable', availableAt: new Date(Date.now() - 1000) };
+  await LedgerEntry.create([
+    { ...base, type: 'return_refund', amountCents: -50000, reason: 'QA return refunded' },
+    { ...base, type: 'return_commission_reversal', amountCents: 1250, reason: 'QA commission reversed' },
+    { ...base, type: 'return_shipping', amountCents: -10000, reason: 'QA return shipping' },
+  ]);
+  const payable = await LedgerEntry.find({ seller: sellerB._id, status: 'payable' }).lean();
+  const expected = payable.reduce((n, e) => n + e.amountCents, 0);
+
+  const run = await generateDraftRun({ now: weeksAhead(330) });
+  const p = await Payout.findOne({ payoutRun: run._id, seller: sellerB._id }).lean();
+  assert.ok(p, 'seller B is in the run (balance above the minimum)');
+  const claimed = await LedgerEntry.find({ _id: { $in: p.entries } }).lean();
+  assert.equal(claimed.length, payable.length);
+  assert.equal(p.netCents, expected, 'net = sum of every claimed entry');
+  assert.equal(p.netCents, p.grossSalesCents + p.commissionCents + p.chargesCents + p.adjustmentsCents);
+  assert.ok(claimed.some((e) => e.type === 'return_refund'));
+  const { checkPayoutIntegrity } = require('../scripts/check-payout-integrity');
+  assert.equal((await checkPayoutIntegrity()).totalMismatches.filter((m) => m.payout === String(p._id)).length, 0);
 });

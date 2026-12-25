@@ -14,6 +14,15 @@ const VIEWPORTS = {
   desktop: { width: 1440, height: 900 },
 };
 
+// Product photos come from the API (another origin): check they really
+// render, not just that the <img> exists (QA 7.1/7.3 — they were blocked by
+// Cross-Origin-Resource-Policy).
+async function expectPhotoLoaded(page) {
+  const photo = page.locator('img[src*="/api/public/media/"]').first();
+  await expect(photo).toBeVisible();
+  await expect.poll(() => photo.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+}
+
 async function expectNoHorizontalOverflow(page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, 'page should not overflow horizontally').toBeLessThanOrEqual(1);
@@ -36,6 +45,7 @@ for (const [vpName, viewport] of Object.entries(VIEWPORTS)) {
       await page.goto('/');
       await expect(page.getByRole('heading', { name: /shop by vehicle/i })).toBeVisible();
       await expect(page.getByText('Bajaj RE Brake Shoe Set')).toBeVisible();
+      await expectPhotoLoaded(page);
       await expectNoHorizontalOverflow(page);
       await page.screenshot({ path: `tests-e2e/screenshots/${vpName}-home.png`, fullPage: true });
     });
@@ -68,6 +78,7 @@ for (const [vpName, viewport] of Object.entries(VIEWPORTS)) {
       await page.goto('/search?q=Brake+Shoe');
       await page.getByText('Bajaj RE Brake Shoe Set').click();
       await expect(page.getByRole('heading', { name: 'Bajaj RE Brake Shoe Set' })).toBeVisible();
+      await expectPhotoLoaded(page);
       await expectNoHorizontalOverflow(page);
       await page.screenshot({ path: `tests-e2e/screenshots/${vpName}-product-no-vehicle.png`, fullPage: true });
 
@@ -146,5 +157,69 @@ test.describe('dark mode + language spot checks (desktop)', () => {
     await expect(page.getByText('Bajaj RE Brake Shoe Set')).toBeVisible();
     await page.screenshot({ path: 'tests-e2e/screenshots/ta-search.png', fullPage: true });
     await expectNoHorizontalOverflow(page);
+  });
+});
+
+// QA 7.2 — the search results page has the same filters as category pages,
+// and they live in the URL so a filtered search can be shared.
+test.describe('search filters (desktop)', () => {
+  test.use({ viewport: VIEWPORTS.desktop });
+
+  test('search → apply a brand filter → URL keeps q + filter, reload restores it, Clear all keeps the search', async ({ page }) => {
+    await page.goto('/search?q=Brake+Shoe');
+    await expect(page.getByText('Bajaj RE Brake Shoe Set')).toBeVisible();
+    await expect(page.locator('#search-sort')).toBeVisible();
+
+    await page.getByRole('button', { name: /^Bajaj \(\d+\)$/ }).click();
+    await expect(page).toHaveURL(/[?&]q=Brake\+Shoe/);
+    await expect(page).toHaveURL(/[?&]brand=Bajaj/);
+    await expect(page.getByText('Bajaj RE Brake Shoe Set')).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByRole('button', { name: /^Bajaj \(\d+\)$/ })).toHaveAttribute('aria-pressed', 'true');
+
+    await page.locator('#search-sort').selectOption('price_desc');
+    await expect(page).toHaveURL(/sort=price_desc/);
+
+    await page.getByRole('button', { name: /clear all/i }).click();
+    await expect(page).toHaveURL(/\/search\?q=Brake\+Shoe$/);
+    await page.screenshot({ path: 'tests-e2e/screenshots/desktop-search-filters.png', fullPage: true });
+  });
+
+  // Pre-deploy review: rupees in the URL become whole cents. 19.99 × 100 is
+  // 1998.9999999999998 in JavaScript, which the API refuses (400).
+  test('a price filter with paise in the URL (priceMin=19.99) still shows results', async ({ page }) => {
+    const sent = [];
+    page.on('request', (r) => { if (r.url().includes('/api/public/listings?')) sent.push(new URL(r.url()).searchParams.get('priceMin')); });
+    await page.goto('/search?q=Brake+Shoe&priceMin=19.99');
+    await expect(page.getByText('Bajaj RE Brake Shoe Set')).toBeVisible();
+    expect(sent).toContain('1999');
+  });
+});
+
+// QA 7.6 — a saved address can be edited in My account (reuses the add
+// form). Only the landmark changes, so the checkout specs that look for
+// "12 Test Lane" are unaffected, and it is restored afterwards.
+test.describe('my account: edit address (desktop)', () => {
+  test.use({ viewport: VIEWPORTS.desktop });
+
+  test('Edit opens the address form pre-filled and saves the change', async ({ page, request }) => {
+    await loginAsSeedCustomer(page);
+    await page.goto('/account');
+    await page.getByRole('button', { name: /addresses/i }).click();
+    await expect(page.getByText('12 Test Lane')).toBeVisible();
+    await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+    await expect(page.getByPlaceholder('Address line 1')).toHaveValue('12 Test Lane');
+
+    await page.getByPlaceholder('Landmark (optional)').fill('Near the QA clock tower');
+    await page.getByRole('button', { name: 'Save address' }).click();
+    await expect(page.getByText('(Near the QA clock tower)')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Delete address' }).first()).toBeVisible();
+
+    const res = await request.get('http://localhost:5002/api/customer/addresses', { headers: { Authorization: `Bearer ${seed.accessToken}` } });
+    const saved = (await res.json()).addresses.find((a) => a._id === seed.addressId);
+    expect(saved.landmark).toBe('Near the QA clock tower');
+    expect(saved.line1).toBe('12 Test Lane');
+    await request.patch(`http://localhost:5002/api/customer/addresses/${seed.addressId}`, { headers: { Authorization: `Bearer ${seed.accessToken}` }, data: { landmark: '' } });
   });
 });

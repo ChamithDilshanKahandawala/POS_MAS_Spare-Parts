@@ -110,6 +110,13 @@ test('banners need an image; the public image is the published one only', async 
   const img = await request(app).get(`/api/public/content/banners/${id}/image`);
   assert.equal(img.status, 200);
   assert.equal(img.headers['content-type'], 'image/jpeg');
+  // The storefront is another origin: public images must be embeddable
+  // cross-origin, while ordinary API responses keep helmet's defaults.
+  assert.equal(img.headers['cross-origin-resource-policy'], 'cross-origin');
+  const api = await pub();
+  assert.equal(api.headers['cross-origin-resource-policy'], 'same-origin');
+  assert.equal(api.headers['x-content-type-options'], 'nosniff');
+  assert.ok(api.headers['strict-transport-security'], 'other helmet headers still set');
 
   const expired = await admin('post', '/banners').send({ title: { en: 'Old sale' }, endsAt: new Date(Date.now() - 1000).toISOString() });
   await admin('post', `/${expired.body.block._id}/image`).attach('file', png, 'b.png');

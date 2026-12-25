@@ -349,7 +349,8 @@ async function postReturnLedger(returnRequest, { payer, shippingCents, actor }, 
   if (payer === 'seller' && shippingCents > 0) {
     entries.push({ ...base, type: 'return_shipping', amountCents: -shippingCents, reason: `Return shipping for ${returnRequest.requestNumber}` });
   }
-  if (entries.length) await LedgerEntry.create(entries, { session });
+  // ordered: one write at a time — a transaction can't run operations in parallel.
+  if (entries.length) await LedgerEntry.create(entries, { session, ordered: true });
 }
 
 const TRANSIENT = (err) => err.hasErrorLabel?.('TransientTransactionError') || err.errorLabelSet?.has?.('TransientTransactionError') || err.code === 112;

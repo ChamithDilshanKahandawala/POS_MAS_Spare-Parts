@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "description": "Full-Stack Spare Parts POS System",
   "scripts": {
-    "backend": "cd backend && npm run dev",
-    "frontend": "cd frontend && npm run dev",
-    "seed": "cd backend && node seed.js",
-    "install:all": "cd backend && npm install && cd ../frontend && npm install"
+    "pos_backend": "cd pos_backend && npm run dev",
+    "pos_frontend": "cd pos_frontend && npm run dev",
+    "seed": "cd pos_backend && node seed.js",
+    "install:all": "cd pos_backend && npm install && cd ../pos_frontend && npm install"
   }
 }

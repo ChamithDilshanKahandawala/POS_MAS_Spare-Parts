@@ -93,5 +93,50 @@
       "bank_transfer": "Bank transfer",
       "cash": "Cash"
     }
+  },
+  "posBridge": {
+    "title": "POS (Apexora order bridge)",
+    "badge": {
+      "queued": "POS: waiting",
+      "sent": "POS: sent",
+      "failed": "POS: failed",
+      "recorded_manually": "POS: recorded by hand",
+      "not_sent": "POS: not sent",
+      "cancel_queued": "POS: cancelling",
+      "cancelled_in_pos": "POS: cancelled",
+      "cancel_failed": "POS: cancel failed"
+    },
+    "state": {
+      "queued": "Waiting to reach the POS",
+      "sent": "Sent to the POS",
+      "failed": "Could not be sent to the POS",
+      "recorded_manually": "Recorded in the POS by hand",
+      "not_sent": "Not sent to the POS (cancelled before it got there)",
+      "cancel_queued": "Waiting to cancel it in the POS",
+      "cancelled_in_pos": "Cancelled in the POS",
+      "cancel_failed": "Cancelling it in the POS failed"
+    },
+    "invoice": "POS invoice: {{invoice}}",
+    "attempt": "Attempt {{attempts}}",
+    "nextTry": "next try {{when}}",
+    "lastError": "Last error: {{error}}",
+    "retry": "Retry",
+    "retried": "Queued again — it will be sent shortly.",
+    "failedHelp": "Fix the problem in the POS (for example add stock), then Retry. Or record the sale in the POS by hand and tick \"Recorded in POS\" — check the POS Web orders page for this order number first.",
+    "cancelFailedHelp": "Retry, or cancel this order on the POS by hand.",
+    "history": "Send history",
+    "filterFailed": "POS send failed",
+    "filterWaiting": "Waiting to reach the POS",
+    "jobAction": {
+      "create": "Create",
+      "cancel": "Cancel"
+    },
+    "jobStatus": {
+      "pending": "Waiting",
+      "sending": "Sending",
+      "sent": "Done",
+      "failed": "Failed",
+      "closed": "Not sent"
+    }
   }
 }

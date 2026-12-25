@@ -7,6 +7,8 @@ import { normalizeListing, listingFitsVehicle } from '../api/marketplaceAdapters
 import { useCart } from '../context/useCart';
 import useSelectedVehicle from '../hooks/useSelectedVehicle';
 import ProductGrid from '../components/product/ProductGrid';
+import ListingFilters from '../components/product/ListingFilters';
+import { rupeesToCents } from '../utils/rupeesToCents';
 import VehicleFilterBar from '../components/VehicleFilterBar';
 import VehiclePicker from '../components/VehiclePicker';
 import { PLATFORM_INFO } from '../config/store';
@@ -31,6 +33,11 @@ export default function SearchPage() {
 
   const q = searchParams.get('q') || '';
   const sort = searchParams.get('sort') || '';
+  // Same filters as the category page, kept in the URL so results can be shared.
+  const brand = searchParams.get('brand') || '';
+  const condition = searchParams.get('condition') || '';
+  const priceMin = searchParams.get('priceMin') || '';
+  const priceMax = searchParams.get('priceMax') || '';
   const page = Number(searchParams.get('page') || 1);
   const [input, setInput] = useState(q);
   const [result, setResult] = useState(null);
@@ -45,6 +52,10 @@ export default function SearchPage() {
     const params = { page, limit: 24 };
     if (q) params.q = q;
     if (sort) params.sort = sort;
+    if (brand) params.brand = brand;
+    if (condition) params.condition = condition;
+    if (rupeesToCents(priceMin) !== undefined) params.priceMin = rupeesToCents(priceMin);
+    if (rupeesToCents(priceMax) !== undefined) params.priceMax = rupeesToCents(priceMax);
     if (vehicle) {
       params.make = vehicle.makeId;
       params.model = vehicle.modelName;
@@ -53,7 +64,7 @@ export default function SearchPage() {
     getListings(params)
       .then(({ data }) => { setResult(data); setStatus('ready'); })
       .catch(() => setStatus('error'));
-  }, [q, sort, page, vehicle]);
+  }, [q, sort, brand, condition, priceMin, priceMax, page, vehicle]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -68,6 +79,8 @@ export default function SearchPage() {
     if (!('page' in patch)) next.delete('page');
     setSearchParams(next, { replace: true });
   };
+
+  const clearFilters = () => setSearchParams(q ? new URLSearchParams({ q }) : new URLSearchParams(), { replace: true });
 
   const submitSearch = (e) => {
     e.preventDefault();
@@ -111,6 +124,14 @@ export default function SearchPage() {
       ) : (
         <VehicleFilterBar vehicle={vehicle} onChange={() => setVehiclePickerOpen(true)} onClear={clearVehicle} />
       )}
+
+      <ListingFilters
+        result={result}
+        filters={{ sort, brand, condition, priceMin, priceMax }}
+        onChange={updateParams}
+        onClearAll={clearFilters}
+        sortId="search-sort"
+      />
 
       {status === 'error' ? (
         <div className="glass-card" style={{ textAlign: 'center', padding: '60px', color: 'var(--text-muted)' }}>

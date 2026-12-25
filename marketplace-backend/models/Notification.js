@@ -27,6 +27,7 @@ const notificationSchema = new mongoose.Schema(
         'listing.needs_update',
         'pos.sync_failing',
         'pos.product_removed',
+        'pos.order_send_failed',
         // --- Milestone 6 (Part G) ---
         'order.new', // seller: a new order just landed
         'order.autocancel_warning', // seller: this order auto-cancels in ~12h if not confirmed

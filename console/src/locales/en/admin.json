@@ -159,7 +159,16 @@
         "trigger": "Trigger",
         "status": "Status",
         "updated": "Listings updated"
-      }
+      },
+      "ordersKeyLast4": "Orders key (order bridge)",
+      "ordersKey": "Orders key (the POS's INTEGRATION_ORDERS_KEY)",
+      "ordersKeyPlaceholder": "Leave blank to keep the current key",
+      "bridgeLabel": "Order bridge on — send this seller's new and cancelled orders to its POS automatically",
+      "bridgeHelp": "Off by default. Turning it off pauses sending (nothing is lost); the manual \"Recorded in POS\" tick applies again.",
+      "bridgeState": "Order bridge",
+      "bridgeOn": "On",
+      "bridgeOff": "Off",
+      "unlinkedTitle": "These published listings are not linked to a POS product:"
     },
     "ordersTab": {
       "empty": "No orders for this seller yet",
@@ -482,6 +491,7 @@
     },
     "payoutRunDetail": {
       "back": "Back to payout runs",
+      "skippedSellerNotFound": "{{count}} entries skipped: seller not found. They stay payable and are not paid in this run.",
       "approve": "Approve run",
       "approved": "Payout run approved",
       "exportCsv": "Export bank file",

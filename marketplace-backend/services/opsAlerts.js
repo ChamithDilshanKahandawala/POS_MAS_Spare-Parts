@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const MessageOutbox = require('../models/MessageOutbox');
 const Payout = require('../models/Payout');
+const PosOrderSync = require('../models/PosOrderSync');
 const User = require('../models/User');
 const { notify } = require('./notifications');
 const logger = require('../utils/logger');
@@ -18,17 +19,22 @@ const lastFired = new Map();
 async function collectHealth(now = new Date()) {
   const dbUp = mongoose.connection.readyState === 1;
   if (!dbUp) return { ok: false, db: 'down' };
-  const [ping, backlog, failedLastHour, failedPayoutsLastDay] = await Promise.all([
+  const [ping, backlog, failedLastHour, failedPayoutsLastDay, posFailed, posOverdue] = await Promise.all([
     mongoose.connection.db.admin().ping().then(() => true).catch(() => false),
     MessageOutbox.countDocuments({ status: 'pending', nextAttemptAt: { $lte: new Date(now - BACKLOG_AGE_MS) } }),
     MessageOutbox.countDocuments({ status: 'failed', updatedAt: { $gte: new Date(now - 3600e3) } }),
     Payout.countDocuments({ status: 'failed', failedAt: { $gte: new Date(now - 24 * 3600e3) } }),
+    // Apexora order bridge: sends that gave up, and sends still not
+    // through 15 minutes after the order (or cancel) was queued.
+    PosOrderSync.countDocuments({ status: 'failed' }),
+    PosOrderSync.countDocuments({ status: { $in: ['pending', 'sending'] }, createdAt: { $lte: new Date(now - BACKLOG_AGE_MS) } }),
   ]);
   return {
     ok: ping,
     db: ping ? 'up' : 'down',
     outbox: { overdue: backlog, failedLastHour },
     payouts: { failedLastDay: failedPayoutsLastDay },
+    posOrders: { failed: posFailed, overdue: posOverdue },
   };
 }
 
@@ -38,7 +44,8 @@ async function raise(key, title, body, now) {
   lastFired.set(key, now.getTime());
   logger.error('ops alert', { alert: key, title, body });
   const owners = await User.find({ platformRole: 'platform_owner', isActive: true }).select('_id').lean();
-  await Promise.all(owners.map((o) => notify({ userId: o._id, type: 'ops.alert', title, body, link: key.startsWith('payout') ? '/admin/finance' : '/admin/messages' })));
+  const link = key.startsWith('payout') ? '/admin/finance' : key.startsWith('posOrders') ? '/admin/orders?posBridge=failed' : '/admin/messages';
+  await Promise.all(owners.map((o) => notify({ userId: o._id, type: 'ops.alert', title, body, link })));
   return true;
 }
 
@@ -48,6 +55,8 @@ async function checkOpsAlerts(now = new Date()) {
   const fired = [];
   if (h.outbox?.overdue >= BACKLOG_ALERT_COUNT && await raise('outbox.backlog', `${h.outbox.overdue} emails/SMS are stuck in the queue`, 'Messages have been waiting more than 15 minutes. Check the email/SMS provider status and Admin → Messages.', now)) fired.push('outbox.backlog');
   if (h.outbox?.failedLastHour >= FAILED_MESSAGES_ALERT_COUNT && await raise('outbox.failures', `${h.outbox.failedLastHour} messages failed in the last hour`, 'They are listed in Admin → Messages with the provider error.', now)) fired.push('outbox.failures');
+  if (h.posOrders?.failed > 0 && await raise('posOrders.failed', `${h.posOrders.failed} order(s) could not be sent to the POS`, 'Open Admin → Orders → "POS send failed" to retry them, or record them in the POS by hand.', now)) fired.push('posOrders.failed');
+  if (h.posOrders?.overdue > 0 && await raise('posOrders.overdue', `${h.posOrders.overdue} order(s) have been waiting more than 15 minutes to reach the POS`, 'The POS may be down or the orders key wrong. Check Admin → Orders → "Waiting to reach the POS".', now)) fired.push('posOrders.overdue');
   if (h.payouts?.failedLastDay > 0 && await raise('payout.failed', `${h.payouts.failedLastDay} payout(s) failed in the last 24 hours`, 'Open Admin → Finance to see the reason and re-run them.', now)) fired.push('payout.failed');
   return fired;
 }

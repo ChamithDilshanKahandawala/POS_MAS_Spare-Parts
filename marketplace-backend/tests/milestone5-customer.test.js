@@ -164,6 +164,25 @@ test('address validation: an invalid district or phone is rejected', async () =>
   assert.equal(res.status, 400);
 });
 
+test('a customer can edit their own address, with the same validation as adding one', async () => {
+  await createUser({ name: 'Edit Address Customer', email: 'edit-address@test.apexora' });
+  const { accessToken } = await loginFlow('edit-address@test.apexora');
+  const created = await request(app).post('/api/customer/addresses').set('Authorization', `Bearer ${accessToken}`)
+    .send({ label: 'Home', line1: '1 Old Road', city: 'Colombo', district: 'Colombo', phone: '0771234567' });
+  const id = created.body.addresses[0]._id;
+
+  const edited = await request(app).patch(`/api/customer/addresses/${id}`).set('Authorization', `Bearer ${accessToken}`)
+    .send({ line1: '2 New Road', city: 'Kandy', district: 'Kandy', landmark: 'Near the lake' });
+  assert.equal(edited.status, 200);
+  const after = edited.body.addresses.find((a) => a._id === id);
+  assert.deepEqual([after.line1, after.city, after.district, after.landmark, after.phone], ['2 New Road', 'Kandy', 'Kandy', 'Near the lake', '0771234567']);
+
+  const badPhone = await request(app).patch(`/api/customer/addresses/${id}`).set('Authorization', `Bearer ${accessToken}`).send({ phone: '12345' });
+  assert.equal(badPhone.status, 400);
+  const badDistrict = await request(app).patch(`/api/customer/addresses/${id}`).set('Authorization', `Bearer ${accessToken}`).send({ district: 'Atlantis' });
+  assert.equal(badDistrict.status, 400);
+});
+
 test('a customer can never read or modify another customer\'s addresses', async () => {
   await createUser({ name: 'Owner Of Address', email: 'owner-of-address@test.apexora' });
   const ownerToken = (await loginFlow('owner-of-address@test.apexora')).accessToken;

@@ -8,7 +8,8 @@
 const mongoose = require('mongoose');
 const SellerOrder = require('../models/SellerOrder');
 const Seller = require('../models/Seller');
-const { consume, release, restock } = require('../services/stockReservation');
+const { consume, restock, releaseLine, releaseActiveLines } = require('../services/stockReservation');
+const posOrderBridge = require('../services/posOrderBridge');
 const { notify } = require('../services/notifications');
 const { queueMessageSafely } = require('../services/messaging');
 const { logAction } = require('../services/auditLog');
@@ -201,12 +202,9 @@ const transitionOrder = async (req, res) => {
     // false in practice, but the check has to live at every place that
     // can cancel an order, not just appear once Milestone 7 needs it.
     if (order.paymentMethod !== 'cod') order.refundNeeded = true;
-    for (const item of order.items) {
-      if (item.reservationStatus === 'active') {
-        await release(item.listing, item.qty);
-        item.reservationStatus = 'released';
-      }
-    }
+    // The stock hold is released after the save below (atomic per line,
+    // and kept for a bridged order the POS already has — see
+    // services/posOrderBridge.js onOrderCancelled).
     await notify({ userId: order.customer, type: 'order.cancelled', title: `Order ${order.orderNumber} was cancelled`, body: reason || '', link: '/orders' });
   }
   if (transition.to === 'confirmed') {
@@ -217,6 +215,11 @@ const transitionOrder = async (req, res) => {
     outgoing.push({ userId: order.customer, template: 'order.shipped', vars: { orderNumber: order.orderNumber, courier: order.courier || courier, trackingNumber: trackingNumber || order.trackingNumber, amount: (order.codAmountCents / 100).toFixed(2) } });
   }
   await order.save();
+
+  if (transition.to === 'cancelled') {
+    const { releaseNow } = await posOrderBridge.onOrderCancelled(order);
+    if (releaseNow) await releaseActiveLines(order);
+  }
 
   // Milestone 7 Part A.2 — posts the sale+commission ledger entries
   // exactly once, atomically claimed inside the service itself (see
@@ -265,11 +268,11 @@ async function handleReturn(req, res, reason) {
   const isPosConnected = !!seller?.posConnection?.enabled;
   for (const item of claimed.items) {
     if (isPosConnected) {
-      if (item.reservationStatus === 'active') await release(item.listing, item.qty);
+      if (item.reservationStatus === 'active') await releaseLine(claimed._id, item);
     } else if (item.reservationStatus === 'consumed') {
       await restock(item.listing, item.qty);
     } else if (item.reservationStatus === 'active') {
-      await release(item.listing, item.qty);
+      await releaseLine(claimed._id, item);
     }
   }
 
@@ -335,17 +338,43 @@ const markPosRecorded = async (req, res) => {
   if (!order) return res.status(404).json({ message: 'Order not found' });
   if (order.posRecorded) return res.status(409).json({ message: 'Already recorded in the POS' });
 
-  for (const item of order.items) {
-    if (item.reservationStatus === 'active') {
-      await release(item.listing, item.qty);
-      item.reservationStatus = 'released';
+  // Apexora order bridge: a bridged order can be recorded by hand only
+  // when sending it has failed — and doing so closes the send, so the POS
+  // can never get it twice.
+  if (order.posBridge?.enabled) {
+    try {
+      await posOrderBridge.closeCreateForManualRecord(order);
+    } catch (err) {
+      if (err instanceof posOrderBridge.BridgeActionError) return res.status(err.statusCode).json({ message: err.message });
+      throw err;
     }
   }
-  order.posRecorded = true;
-  order.posRecordedAt = new Date();
-  await order.save();
 
-  res.json({ order: order.toObject() });
+  // Claim the flag atomically: two clicks at once record (and release) once.
+  const claimed = await SellerOrder.findOneAndUpdate(
+    { _id: order._id, posRecorded: false },
+    { $set: { posRecorded: true, posRecordedAt: new Date() } },
+    { new: true }
+  );
+  if (!claimed) return res.status(409).json({ message: 'Already recorded in the POS' });
+  await releaseActiveLines(claimed);
+
+  const fresh = await SellerOrder.findById(order._id).lean();
+  res.json({ order: fresh });
+};
+
+// POST /api/seller/orders/:id/pos-retry — Apexora order bridge: puts a
+// failed POS send (create or cancel) back in the queue.
+const retryPosSend = async (req, res) => {
+  const order = await SellerOrder.findOne({ _id: req.params.id, seller: req.sellerId }).select('_id').lean();
+  if (!order) return res.status(404).json({ message: 'Order not found' });
+  try {
+    await posOrderBridge.retryFailed(order._id);
+  } catch (err) {
+    if (err instanceof posOrderBridge.BridgeActionError) return res.status(err.statusCode).json({ message: err.message });
+    throw err;
+  }
+  res.json({ order: await SellerOrder.findById(order._id).lean() });
 };
 
 // POST /api/seller/orders/:id/return-pos-recorded — follow-up #5, Seller 1
@@ -373,5 +402,5 @@ const markReturnPosRecorded = async (req, res) => {
 
 module.exports = {
   listOrders, getOrderDetail, transitionOrder, markPosRecorded, markReturnPosRecorded,
-  TRANSITIONS, maskForSellerView, notRecordedInPosFilter,
+  TRANSITIONS, maskForSellerView, notRecordedInPosFilter, retryPosSend,
 };

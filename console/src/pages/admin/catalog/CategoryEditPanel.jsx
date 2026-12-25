@@ -10,7 +10,7 @@ import FieldsTab from './FieldsTab';
 const TABS = ['basics', 'rules', 'fields', 'keywords'];
 
 // null means "inherit from parent" (the nullable-sentinel design —
-// backend/models/Category.js); true/false is an explicit override.
+// pos_backend/models/Category.js); true/false is an explicit override.
 function NullableBooleanSelect({ value, onChange, disabled, effectiveValue, t }) {
   return (
     <select

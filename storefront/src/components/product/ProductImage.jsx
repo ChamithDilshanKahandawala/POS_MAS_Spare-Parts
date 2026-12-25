@@ -1,6 +1,6 @@
 // Shared image slot for product cards and the detail page. No product in
 // this database currently has an `image`/`images` field (confirmed against
-// backend/models/Product.js) — this always renders the placeholder today,
+// pos_backend/models/Product.js) — this always renders the placeholder today,
 // but is wired up so real images need no redesign later.
 // `size`: a pixel number for a fixed square (card thumbnails), or omitted
 // to fill 100% of the parent width at a 1:1 aspect ratio (detail page).
@@ -10,7 +10,7 @@
 // the lazy default, so it isn't held back behind everything else once real
 // images exist. `srcSet`/`sizes` pass straight through to the <img> — no
 // product in this database has more than one image URL today (confirmed
-// against backend/models/Product.js), so there's nothing to generate them
+// against pos_backend/models/Product.js), so there's nothing to generate them
 // from yet, but a caller that does have size variants can hand them in
 // without this component needing to change.
 //

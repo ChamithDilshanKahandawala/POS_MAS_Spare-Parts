@@ -114,12 +114,27 @@ const sellerSchema = new mongoose.Schema(
       encryptedKey: { type: String, default: null, select: false },
       keyLast4: { type: String, default: '' },
       lastSuccessfulSyncAt: { type: Date, default: null },
+      // Where the next sync starts reading from: the last good sync's
+      // START time minus a 2-minute overlap (services/posIntegration.js).
+      syncCursorAt: { type: Date, default: null },
       consecutiveFailures: { type: Number, default: 0 },
       // Set true once 3 consecutive sync failures have already been
       // notified about, so the same notification isn't re-sent on every
       // failed run after that — cleared back to false the moment a sync
       // succeeds again.
       failureNotified: { type: Boolean, default: false },
+
+      // --- Apexora order bridge (services/posOrderBridge.js) ---
+      // A SEPARATE key from encryptedKey above: that one only reads the
+      // POS product feed; this one lets the marketplace create and cancel
+      // web orders (POS env var INTEGRATION_ORDERS_KEY). Never returned by
+      // default; only ordersKeyLast4 is shown.
+      encryptedOrdersKey: { type: String, default: null, select: false },
+      ordersKeyLast4: { type: String, default: '' },
+      // The bridge's on/off switch, separate from `enabled` (the product
+      // sync). Off by default; the platform owner turns it on, audited.
+      // Off = today's manual "Recorded in POS" flow, unchanged.
+      orderBridgeEnabled: { type: Boolean, default: false },
     },
   },
   { timestamps: true }

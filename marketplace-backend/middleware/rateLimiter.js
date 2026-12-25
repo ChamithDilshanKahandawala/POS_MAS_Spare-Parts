@@ -2,7 +2,7 @@ const rateLimit = require('express-rate-limit');
 const { ipKeyGenerator } = rateLimit;
 const { verifyAccessToken } = require('../services/tokens');
 
-// Same reasoning as backend/middleware/rateLimiter.js's authLimiter: tight
+// Same reasoning as pos_backend/middleware/rateLimiter.js's authLimiter: tight
 // enough to make credential/OTP guessing impractical, loose enough that a
 // handful of mistyped attempts on shared office WiFi doesn't lock
 // everyone out together. Shared across /login, /verify-otp and /refresh

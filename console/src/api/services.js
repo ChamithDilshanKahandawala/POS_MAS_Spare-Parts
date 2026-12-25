@@ -2,6 +2,7 @@ import api from './axios';
 
 export const login = (email, password) => api.post('/auth/login', { email, password });
 export const verifyOtp = (userId, code) => api.post('/auth/verify-otp', { userId, code });
+export const resendOtp = (userId) => api.post('/auth/resend-otp', { userId });
 export const logout = () => api.post('/auth/logout');
 export const getMe = () => api.get('/auth/me');
 
@@ -153,6 +154,8 @@ export const getMyOrders = (params) => api.get('/seller/orders', { params });
 export const getMyOrderDetail = (id) => api.get(`/seller/orders/${id}`);
 export const transitionMyOrder = (id, body) => api.post(`/seller/orders/${id}/transition`, body);
 export const markOrderPosRecorded = (id) => api.post(`/seller/orders/${id}/pos-recorded`, {});
+// Apexora order bridge — Retry a failed POS send.
+export const retryOrderPosSend = (id) => api.post(`/seller/orders/${id}/pos-retry`, {});
 export const markOrderReturnPosRecorded = (id) => api.post(`/seller/orders/${id}/return-pos-recorded`, {});
 
 // --- Admin: orders (Milestone 6 Part F) ---
@@ -162,6 +165,8 @@ export const getAdminOrdersOverview = () => api.get('/admin/orders-overview');
 export const cancelAdminOrder = (id, reason) => api.post(`/admin/orders/${id}/cancel`, { reason });
 export const moveAdminOrderOn = (id, toStatus, reason) => api.post(`/admin/orders/${id}/move-on`, { toStatus, reason });
 export const addAdminOrderNote = (id, text) => api.post(`/admin/orders/${id}/notes`, { text });
+// Apexora order bridge — Retry a failed POS send (audited).
+export const retryAdminOrderPosSend = (id) => api.post(`/admin/orders/${id}/pos-retry`, {});
 
 // --- Notifications (shared across admin + seller) ---
 export const getNotifications = (params) => api.get('/notifications', { params });

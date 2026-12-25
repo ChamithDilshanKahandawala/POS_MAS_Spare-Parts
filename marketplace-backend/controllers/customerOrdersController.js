@@ -4,7 +4,8 @@
 const Order = require('../models/Order');
 const SellerOrder = require('../models/SellerOrder');
 const { CUSTOMER_CANCELLABLE_STATUSES } = require('../models/SellerOrder');
-const { release } = require('../services/stockReservation');
+const { releaseActiveLines } = require('../services/stockReservation');
+const posOrderBridge = require('../services/posOrderBridge');
 const { notify } = require('../services/notifications');
 const SellerMember = require('../models/SellerMember');
 const { describeReturnability } = require('../services/returns');
@@ -64,13 +65,11 @@ const cancelMyOrder = async (req, res) => {
     // sellerOrdersController.js's cancelled branch.
     if (so.paymentMethod !== 'cod') so.refundNeeded = true;
     so.statusHistory.push({ from, to: 'cancelled', by: req.user._id, reason: so.cancelReason, at: new Date() });
-    for (const item of so.items) {
-      if (item.reservationStatus === 'active') {
-        await release(item.listing, item.qty);
-        item.reservationStatus = 'released';
-      }
-    }
     await so.save();
+    // Atomic per-line release, kept for a bridged order the POS already
+    // has (services/posOrderBridge.js onOrderCancelled).
+    const { releaseNow } = await posOrderBridge.onOrderCancelled(so);
+    if (releaseNow) await releaseActiveLines(so);
 
     const owner = await SellerMember.findOne({ seller: so.seller, role: 'seller_owner', status: 'active' }).select('user').lean();
     if (owner) {

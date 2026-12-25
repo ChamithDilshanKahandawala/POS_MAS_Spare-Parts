@@ -151,6 +151,38 @@ const sellerOrderSchema = new mongoose.Schema(
     // never double-notifies even if two instances of this job ran at once.
     posNotRecordedWarnedAt: { type: Date, default: null },
 
+    // --- Apexora order bridge (services/posOrderBridge.js) ---
+    // A display/filter summary of this order's PosOrderSync jobs (the
+    // queue itself lives there) plus the stock-hold bookkeeping:
+    //   enabled            — the order was placed while the seller's bridge
+    //                        was on, so a create job was queued with it
+    //   state              — what the console shows (see STATES below)
+    //   holdReleaseAfter   — when the POS last changed stock for this order
+    //                        (create or cancel accepted). The marketplace
+    //                        hold is released only by a POS sync that
+    //                        STARTED after this, so the listing can show
+    //                        one too few for a few minutes, never one too
+    //                        many (services/posIntegration.js runSync)
+    //   awaitingSyncRelease — true until that sync has released the hold
+    posBridge: {
+      enabled: { type: Boolean, default: false },
+      state: {
+        type: String,
+        enum: ['none', 'queued', 'sent', 'failed', 'recorded_manually', 'not_sent', 'cancel_queued', 'cancelled_in_pos', 'cancel_failed'],
+        default: 'none',
+      },
+      invoiceNumber: { type: String, default: '' },
+      posSaleId: { type: String, default: '' },
+      sentAt: { type: Date, default: null },
+      cancelledInPosAt: { type: Date, default: null },
+      attempts: { type: Number, default: 0 },
+      nextAttemptAt: { type: Date, default: null },
+      lastError: { type: String, default: '' },
+      lastErrorCode: { type: String, default: '' },
+      holdReleaseAfter: { type: Date, default: null },
+      awaitingSyncRelease: { type: Boolean, default: false },
+    },
+
     // Follow-up — set once a failed/refused delivery has been marked
     // "Returned to seller" (the non-POS stock reversal, or the POS
     // reminder, already ran) — the TRANSITIONS table alone already
@@ -219,6 +251,10 @@ sellerOrderSchema.index({ status: 1, autoCancelAt: 1 });
 sellerOrderSchema.index({ seller: 1, posRecorded: 1, status: 1 });
 // Same, for the return side of that reminder/filter.
 sellerOrderSchema.index({ seller: 1, returnPosRecorded: 1, status: 1 });
+// Apexora order bridge: the sync's hold-release query, and Admin → Orders'
+// "POS send failed" filter.
+sellerOrderSchema.index({ seller: 1, 'posBridge.awaitingSyncRelease': 1, 'posBridge.holdReleaseAfter': 1 });
+sellerOrderSchema.index({ 'posBridge.state': 1, createdAt: -1 });
 // Admin's filtered list (seller/status/date/district/payment — COD only
 // today, so "payment" isn't indexed separately) and search-by-order-number.
 sellerOrderSchema.index({ status: 1, createdAt: -1 });

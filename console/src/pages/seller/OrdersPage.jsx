@@ -7,6 +7,7 @@ import { getMyOrders, getMyPosStatus } from '../../api/services';
 import { formatLKR } from '../../utils/formatLKR';
 import { formatDate } from '../../utils/formatDateTime';
 import EmptyState from '../../components/EmptyState';
+import { PosBridgeBadge } from '../../components/PosBridgeStatus';
 
 const TABS = ['new', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled'];
 const STATUS_BADGE = {
@@ -128,7 +129,10 @@ export default function OrdersPage() {
                   <td style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{formatDate(order.createdAt)}</td>
                   <td>{order.items.length}</td>
                   <td style={{ fontWeight: 700 }}>{formatLKR(order.codAmountCents)}</td>
-                  <td><span className={`badge ${STATUS_BADGE[order.status]}`}>{t(`orders.tabs.${order.status}`)}</span></td>
+                  <td>
+                    <span className={`badge ${STATUS_BADGE[order.status]}`}>{t(`orders.tabs.${order.status}`)}</span>
+                    <PosBridgeBadge order={order} />
+                  </td>
                   <td style={{ textAlign: 'right' }}>
                     <Link className="btn-secondary" style={{ padding: '6px 12px', fontSize: '12px' }} to={`/seller/orders/${order._id}`}>
                       {t('orders.view')}
