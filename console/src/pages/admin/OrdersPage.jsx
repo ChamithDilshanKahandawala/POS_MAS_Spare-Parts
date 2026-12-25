@@ -7,6 +7,7 @@ import { getAdminOrders, getAdminOrdersOverview, getSellers } from '../../api/se
 import { formatLKR } from '../../utils/formatLKR';
 import { formatDate } from '../../utils/formatDateTime';
 import EmptyState from '../../components/EmptyState';
+import { PosBridgeBadge } from '../../components/PosBridgeStatus';
 
 const DISTRICTS = [
   'Ampara', 'Anuradhapura', 'Badulla', 'Batticaloa', 'Colombo', 'Galle', 'Gampaha', 'Hambantota',
@@ -39,6 +40,8 @@ export default function OrdersPage() {
   // Follow-up #2 — always empty today (every order is COD), ahead of
   // Milestone 7's online payments.
   const refundNeeded = searchParams.get('refundNeeded') === 'true';
+  // Apexora order bridge — 'failed' | 'waiting' | ''.
+  const posBridge = searchParams.get('posBridge') || '';
 
   const load = useCallback(() => {
     setLoading(true);
@@ -46,11 +49,12 @@ export default function OrdersPage() {
       status: status || undefined, seller: seller || undefined, district: district || undefined,
       search: search || undefined, from: from || undefined, to: to || undefined, page, limit: 20,
       refundNeeded: refundNeeded || undefined,
+      posBridge: posBridge || undefined,
     })
       .then(({ data }) => setResult(data))
       .catch(() => toast.error(t('common:error.generic')))
       .finally(() => setLoading(false));
-  }, [status, seller, district, search, from, to, page, refundNeeded, t]);
+  }, [status, seller, district, search, from, to, page, refundNeeded, posBridge, t]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load(); }, [load]);
@@ -123,6 +127,11 @@ export default function OrdersPage() {
         >
           <Banknote size={13} /> {t('orders.refundNeededFilter')}
         </button>
+        <select className="select-field" style={{ width: 'auto' }} value={posBridge} onChange={(e) => updateParam('posBridge', e.target.value)}>
+          <option value="">POS: —</option>
+          <option value="failed">{t('common:posBridge.filterFailed')}</option>
+          <option value="waiting">{t('common:posBridge.filterWaiting')}</option>
+        </select>
       </div>
 
       {loading ? (
@@ -154,6 +163,7 @@ export default function OrdersPage() {
                   <td>
                     <span className={`badge ${STATUS_BADGE[order.status]}`}>{t(`orders.tabs.${order.status}`)}</span>
                     {order.refundNeeded && <span className="badge badge-red" style={{ marginLeft: '6px' }}>{t('orders.refundNeededBadge')}</span>}
+                    <PosBridgeBadge order={order} />
                   </td>
                   <td style={{ textAlign: 'right' }}>
                     <Link className="btn-secondary" style={{ padding: '6px 12px', fontSize: '12px' }} to={`/admin/orders/${order._id}`}>{t('orders.view')}</Link>

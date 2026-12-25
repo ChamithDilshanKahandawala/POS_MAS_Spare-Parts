@@ -50,7 +50,9 @@ export default function SellerDetailPage() {
   const [listingsLoading, setListingsLoading] = useState(false);
   const [posStatus, setPosStatus] = useState(null);
   const [posLoading, setPosLoading] = useState(false);
-  const [posForm, setPosForm] = useState({ enabled: false, baseUrl: '', integrationKey: '', reason: '' });
+  const [posForm, setPosForm] = useState({ enabled: false, baseUrl: '', integrationKey: '', ordersKey: '', orderBridgeEnabled: false, reason: '' });
+  // Apexora order bridge: listings the API says must be linked before the bridge can be switched on.
+  const [unlinkedListings, setUnlinkedListings] = useState([]);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -90,7 +92,7 @@ export default function SellerDetailPage() {
     getSellerPosStatus(id)
       .then(({ data }) => {
         setPosStatus(data);
-        setPosForm((f) => ({ ...f, enabled: data.posConnection.enabled, baseUrl: data.posConnection.baseUrl }));
+        setPosForm((f) => ({ ...f, enabled: data.posConnection.enabled, baseUrl: data.posConnection.baseUrl, orderBridgeEnabled: !!data.posConnection.orderBridgeEnabled }));
       })
       .catch(() => toast.error(t('common:error.generic')))
       .finally(() => setPosLoading(false));
@@ -110,11 +112,16 @@ export default function SellerDetailPage() {
     try {
       const body = { enabled: posForm.enabled, baseUrl: posForm.baseUrl, reason: posForm.reason.trim() };
       if (posForm.integrationKey.trim()) body.integrationKey = posForm.integrationKey.trim();
+      if (posForm.ordersKey.trim()) body.ordersKey = posForm.ordersKey.trim();
+      // Only sent when changed, so a plain save never re-runs the switch-on checks.
+      if (posForm.orderBridgeEnabled !== !!posStatus?.posConnection?.orderBridgeEnabled) body.orderBridgeEnabled = posForm.orderBridgeEnabled;
+      setUnlinkedListings([]);
       await updateSellerPosConnection(id, body);
       toast.success(t('sellerDetail.pos.saved'));
-      setPosForm((f) => ({ ...f, integrationKey: '', reason: '' }));
+      setPosForm((f) => ({ ...f, integrationKey: '', ordersKey: '', reason: '' }));
       loadPosStatus();
     } catch (err) {
+      setUnlinkedListings(err.response?.data?.unlinkedListings || []);
       toast.error(err.response?.data?.message || t('common:error.generic'));
     } finally {
       setSubmitting(false);
@@ -429,6 +436,8 @@ export default function SellerDetailPage() {
               })()}
 
               <Field label={t('sellerDetail.pos.keyLast4')} value={posStatus.posConnection.keyLast4 ? `•••• ${posStatus.posConnection.keyLast4}` : '—'} />
+              <Field label={t('sellerDetail.pos.ordersKeyLast4')} value={posStatus.posConnection.ordersKeyLast4 ? `•••• ${posStatus.posConnection.ordersKeyLast4}` : '—'} />
+              <Field label={t('sellerDetail.pos.bridgeState')} value={posStatus.posConnection.orderBridgeEnabled ? t('sellerDetail.pos.bridgeOn') : t('sellerDetail.pos.bridgeOff')} />
               <Field
                 label={t('sellerDetail.pos.lastSuccessfulSync')}
                 value={posStatus.posConnection.lastSuccessfulSyncAt ? dateTimeFormatter.format(new Date(posStatus.posConnection.lastSuccessfulSyncAt)) : t('sellerDetail.pos.never')}
@@ -459,6 +468,32 @@ export default function SellerDetailPage() {
                       onChange={(e) => setPosForm((f) => ({ ...f, integrationKey: e.target.value }))}
                     />
                   </div>
+                  <div>
+                    <label style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{t('sellerDetail.pos.ordersKey')}</label>
+                    <input
+                      className="input-field" style={{ width: '100%', marginTop: '6px' }}
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder={t('sellerDetail.pos.ordersKeyPlaceholder')}
+                      value={posForm.ordersKey}
+                      onChange={(e) => setPosForm((f) => ({ ...f, ordersKey: e.target.value }))}
+                    />
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '13px' }}>
+                    <input type="checkbox" checked={posForm.orderBridgeEnabled} onChange={(e) => setPosForm((f) => ({ ...f, orderBridgeEnabled: e.target.checked }))} />
+                    <span>
+                      {t('sellerDetail.pos.bridgeLabel')}
+                      <span style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>{t('sellerDetail.pos.bridgeHelp')}</span>
+                    </span>
+                  </label>
+                  {unlinkedListings.length > 0 && (
+                    <div className="glass-card" style={{ padding: '12px 14px', borderRadius: '10px', border: '1px solid var(--accent-red)', fontSize: '12px' }}>
+                      <div style={{ fontWeight: 700, marginBottom: '6px' }}>{t('sellerDetail.pos.unlinkedTitle')}</div>
+                      <ul style={{ margin: 0, paddingLeft: '18px' }}>
+                        {unlinkedListings.map((l) => <li key={l.id}>{l.title || l.id}{l.sku ? ` (${l.sku})` : ''}</li>)}
+                      </ul>
+                    </div>
+                  )}
                   <div>
                     <label style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{t('sellerDetail.reasonLabel')}</label>
                     <textarea

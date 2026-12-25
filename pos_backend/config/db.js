@@ -23,7 +23,7 @@ const connectDB = async () => {
       console.error(
         `❌ Refusing to start: NODE_ENV=${process.env.NODE_ENV || "(unset)"} but MONGO_URI points at ` +
         `the production database ("${dbName}"). Point MONGO_URI at a dev database instead ` +
-        `(e.g. "${PRODUCTION_DB_NAME}_dev" on the same cluster) in backend/.env.development.`
+        `(e.g. "${PRODUCTION_DB_NAME}_dev" on the same cluster) in pos_backend/.env.development.`
       );
       process.exit(1);
     }

@@ -17,6 +17,7 @@ const ReturnRequest = require('../../models/ReturnRequest');
 const CodRemittanceRow = require('../../models/CodRemittanceRow');
 const SellerDailyStats = require('../../models/SellerDailyStats');
 const PosSyncRun = require('../../models/PosSyncRun');
+const PosOrderSync = require('../../models/PosOrderSync');
 const { deleteFile } = require('../../services/storage');
 
 async function deleteSellersCascade(sellerIds) {
@@ -53,6 +54,7 @@ async function deleteSellersCascade(sellerIds) {
   await del('listings', Listing, { seller: { $in: ids } });
   await del('sellerDailyStats', SellerDailyStats, { seller: { $in: ids } });
   await del('posSyncRuns', PosSyncRun, { seller: { $in: ids } });
+  await del('posOrderSyncs', PosOrderSync, { seller: { $in: ids } }); // Apexora order bridge queue
   await del('invites', Invite, { seller: { $in: ids } });
   await del('sellerMembers', SellerMember, { seller: { $in: ids } });
   await del('sellers', Seller, { _id: { $in: ids } });

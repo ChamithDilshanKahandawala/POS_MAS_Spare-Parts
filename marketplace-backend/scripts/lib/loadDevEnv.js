@@ -1,6 +1,6 @@
 // Shared entry point for every standalone dev script in marketplace-
 // backend/ (seed-dev.js) that connects to MongoDB directly, outside the
-// Express app. Same pattern as backend/scripts/lib/loadDevEnv.js: load
+// Express app. Same pattern as pos_backend/scripts/lib/loadDevEnv.js: load
 // .env.development the way server.js does, then refuse to continue if
 // NODE_ENV is "production" or the resolved database isn't exactly the
 // one dev database this script is allowed to touch.

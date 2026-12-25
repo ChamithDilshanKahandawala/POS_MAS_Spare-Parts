@@ -1,4 +1,4 @@
-// Mirrors backend/utils/colomboDate.js — Sri Lanka has no DST, so this
+// Mirrors pos_backend/utils/colomboDate.js — Sri Lanka has no DST, so this
 // fixed +05:30 offset is safe year-round.
 const COLOMBO_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 

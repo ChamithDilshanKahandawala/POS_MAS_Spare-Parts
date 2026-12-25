@@ -96,5 +96,50 @@
       "bank_transfer": "බැංකු මාරුව",
       "cash": "මුදල්"
     }
+  },
+  "posBridge": {
+    "title": "POS (Apexora ඇණවුම් සම්බන්ධය)",
+    "badge": {
+      "queued": "POS: රැඳී ඇත",
+      "sent": "POS: යවා ඇත",
+      "failed": "POS: අසාර්ථකයි",
+      "recorded_manually": "POS: අතින් සටහන් කළා",
+      "not_sent": "POS: යවා නැත",
+      "cancel_queued": "POS: අවලංගු කරමින්",
+      "cancelled_in_pos": "POS: අවලංගුයි",
+      "cancel_failed": "POS: අවලංගු කිරීම අසාර්ථකයි"
+    },
+    "state": {
+      "queued": "POS වෙත යැවීමට රැඳී ඇත",
+      "sent": "POS වෙත යවා ඇත",
+      "failed": "POS වෙත යැවීමට නොහැකි විය",
+      "recorded_manually": "POS තුළ අතින් සටහන් කළා",
+      "not_sent": "POS වෙත යවා නැත (එයට පෙර අවලංගු කළා)",
+      "cancel_queued": "POS තුළ අවලංගු කිරීමට රැඳී ඇත",
+      "cancelled_in_pos": "POS තුළ අවලංගු කළා",
+      "cancel_failed": "POS තුළ අවලංගු කිරීම අසාර්ථකයි"
+    },
+    "invoice": "POS ඉන්වොයිසිය: {{invoice}}",
+    "attempt": "උත්සාහය {{attempts}}",
+    "nextTry": "ඊළඟ උත්සාහය {{when}}",
+    "lastError": "අවසන් දෝෂය: {{error}}",
+    "retry": "නැවත උත්සාහ කරන්න",
+    "retried": "නැවත පෝලිමට එක් කළා — ඉක්මනින් යවනු ඇත.",
+    "failedHelp": "POS තුළ ගැටලුව විසඳා (උදා: තොගය එක් කර) නැවත උත්සාහ කරන්න. නැතහොත් POS තුළ අතින් විකුණුම සටහන් කර \"Recorded in POS\" ලකුණු කරන්න — පළමුව මෙම ඇණවුම් අංකය POS Web orders පිටුවේ තිබේදැයි බලන්න.",
+    "cancelFailedHelp": "නැවත උත්සාහ කරන්න, නැතහොත් POS තුළ මෙම ඇණවුම අතින් අවලංගු කරන්න.",
+    "history": "යැවීමේ ඉතිහාසය",
+    "filterFailed": "POS යැවීම අසාර්ථකයි",
+    "filterWaiting": "POS වෙත යැවීමට රැඳී ඇත",
+    "jobAction": {
+      "create": "සෑදීම",
+      "cancel": "අවලංගු කිරීම"
+    },
+    "jobStatus": {
+      "pending": "රැඳී ඇත",
+      "sending": "යවමින්",
+      "sent": "සම්පූර්ණයි",
+      "failed": "අසාර්ථකයි",
+      "closed": "යවා නැත"
+    }
   }
 }

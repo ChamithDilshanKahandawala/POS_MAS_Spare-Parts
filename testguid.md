@@ -15,10 +15,10 @@ Sections 1–2 are setup and automated checks. Sections 3–12 are manual tests 
 | Marketplace API | `marketplace-backend` | `npm run dev` | http://localhost:5002 |
 | Console (admin + seller) | `console` | `npm run dev` | http://localhost:5175 |
 | Storefront (marketplace mode) | `storefront` | `npm run dev` | http://localhost:5174 |
-| POS API | `backend` | `npm run dev` | http://localhost:5001 |
-| POS frontend | `frontend` | `npm run dev` | http://localhost:5173 |
+| POS API | `pos_backend` | `npm run dev` | http://localhost:5001 |
+| POS frontend | `pos_frontend` | `npm run dev` | http://localhost:5173 |
 
-> ⚠️ **POS frontend safety:** `frontend/.env` points at the **production** Railway API. Before testing, create `frontend/.env.development.local` containing `VITE_API_URL=http://localhost:5001`, then restart the frontend. Otherwise your test sales go into the real shop's data.
+> ⚠️ **POS frontend safety:** `pos_frontend/.env` points at the **production** Railway API. Before testing, create `pos_frontend/.env.development.local` containing `VITE_API_URL=http://localhost:5001`, then restart the frontend. Otherwise your test sales go into the real shop's data.
 
 If a port is busy: `lsof -i :5002` (or the other port), then stop the old process.
 On a Mac on battery, run long commands with `caffeinate -i <command>` so the machine doesn't sleep in the middle.
@@ -27,7 +27,7 @@ On a Mac on battery, run long commands with `caffeinate -i <command>` so the mac
 
 ```bash
 cd marketplace-backend && npm run seed:dev -- --yes   # marketplace dev DB (apexora_dev)
-cd backend && npm run seed:dev -- --yes               # POS dev DB (storefront_dev)
+cd pos_backend && npm run seed:dev -- --yes               # POS dev DB (storefront_dev)
 ```
 
 - [ ] Both seed commands finish with no errors. (Without `-- --yes` the scripts refuse to run, on purpose: they wipe data.)
@@ -63,10 +63,10 @@ Marketplace login has two steps. In dev, no real email or SMS is sent. Every cod
 | 2.2 | `marketplace-backend` | `npm run lint` | No errors |
 | 2.3 | `console` | `npm run lint && npm run build` | No errors, build succeeds |
 | 2.4 | `storefront` | `npm run lint && npm run build` | No errors, build succeeds |
-| 2.5 | `frontend` | `npm run build` | Build succeeds (`npm run lint` still reports 25 known cleanup items: 23 errors, 2 warnings) |
+| 2.5 | `pos_frontend` | `npm run build` | Build succeeds (`npm run lint` still reports 25 known cleanup items: 23 errors, 2 warnings) |
 | 2.6 | `marketplace-backend`, then `storefront`, then `marketplace-backend` | `node scripts/e2e-seed.js` → `npx playwright test` → `node scripts/e2e-teardown.js` | All 31 pass. **Run the seed first and the teardown after** (the specs need its data). The marketplace API (5002) and POS API (5001) must be running; the console (5175) and POS frontend (5173) must be running too, or the two specs that use them are skipped. |
-| 2.7 | `backend` | `node test-sale.js` | "All checks passed." (needs the POS API running) |
-| 2.8 | `backend` | `node test-auth.js`, `node test-integration-api.js`, `node test-product-search.js`, and the other `test-*.js` files | Each run passes |
+| 2.7 | `pos_backend` | `node test-sale.js` | "All checks passed." (needs the POS API running) |
+| 2.8 | `pos_backend` | `node test-auth.js`, `node test-integration-api.js`, `node test-product-search.js`, and the other `test-*.js` files | Each run passes |
 
 - [ ] 2.1 · [ ] 2.2 · [ ] 2.3 · [ ] 2.4 · [ ] 2.5 · [ ] 2.6 · [ ] 2.7 · [ ] 2.8
 

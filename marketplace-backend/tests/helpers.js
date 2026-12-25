@@ -41,6 +41,7 @@ const ReturnRequest = require('../models/ReturnRequest');
 const MessageOutbox = require('../models/MessageOutbox');
 const SellerDailyStats = require('../models/SellerDailyStats');
 const ContentBlock = require('../models/ContentBlock');
+const PosOrderSync = require('../models/PosOrderSync');
 
 // Deliberately not config/db.js's connectDB() — that guard requires the
 // database to be exactly apexora_dev (it's built for the main app) and
@@ -83,6 +84,7 @@ async function wipeDatabase() {
     MessageOutbox.deleteMany({}),
     SellerDailyStats.deleteMany({}),
     ContentBlock.deleteMany({}),
+    PosOrderSync.deleteMany({}),
   ]);
 }
 

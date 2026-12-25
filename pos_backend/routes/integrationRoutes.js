@@ -3,6 +3,8 @@ const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const Product = require('../models/Product');
 const integrationAuth = require('../middleware/integrationAuth');
+const integrationOrdersAuth = require('../middleware/integrationOrdersAuth');
+const { createIntegrationOrder, cancelIntegrationOrder } = require('../services/integrationOrders');
 
 // Server-to-server only, but still rate-limited — a leaked or
 // misconfigured key shouldn't be able to hammer the POS database.
@@ -73,6 +75,50 @@ router.get('/products', integrationLimiter, integrationAuth, async (req, res) =>
     });
   } catch (err) {
     res.status(500).json({ message: err.message || 'Server error' });
+  }
+});
+
+// --- Apexora order bridge (WRITE routes) ---
+// The one exception to "the marketplace only reads from the POS": these two
+// routes let the Apexora marketplace create a web order for a marketplace
+// order placed with the POS-linked seller, and cancel a web order it
+// created itself. They use their own key (INTEGRATION_ORDERS_KEY, see
+// middleware/integrationOrdersAuth.js), not the product feed's key, and
+// their own rate limit. All the logic lives in services/integrationOrders.js.
+const integrationOrdersLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many requests. Please slow down and try again shortly.' },
+});
+
+function sendBridgeError(res, err) {
+  if (err.statusCode && err.code) {
+    return res.status(err.statusCode).json({ code: err.code, message: err.message, ...err.extra });
+  }
+  return res.status(500).json({ code: 'server_error', message: err.message || 'Server error' });
+}
+
+// POST /api/integration/orders — 201 created, 200 already created (same
+// marketplace order number), 400/404/409 refused (nothing saved).
+router.post('/orders', integrationOrdersLimiter, integrationOrdersAuth, async (req, res) => {
+  try {
+    const result = await createIntegrationOrder(req.body, { io: req.app.get('io') });
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    sendBridgeError(res, err);
+  }
+});
+
+// POST /api/integration/orders/:externalOrderNumber/cancel — 200 cancelled
+// (or already cancelled), 404 when no web order exists for that number.
+router.post('/orders/:externalOrderNumber/cancel', integrationOrdersLimiter, integrationOrdersAuth, async (req, res) => {
+  try {
+    const result = await cancelIntegrationOrder(req.params.externalOrderNumber, { io: req.app.get('io') });
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    sendBridgeError(res, err);
   }
 });
 

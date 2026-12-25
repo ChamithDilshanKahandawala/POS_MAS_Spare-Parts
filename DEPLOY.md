@@ -14,9 +14,10 @@ Placeholders, fill them in once:
 
 ## What this repo says about hosting
 
-- **POS API (`backend/`)** runs on **Railway**: `backend/server.js` trusts Railway's proxy, and `storefront/.env.production` points at `https://posmasspare-parts-production.up.railway.app`.
+- **POS API (`pos_backend/`)** runs on **Railway**: `pos_backend/server.js` trusts Railway's proxy, and `storefront/.env.production` points at `https://posmasspare-parts-production.up.railway.app`.
 - **Storefront (`storefront/`)** is a Vite app with a `vercel.json`, so it is on **Vercel**. Its committed `.env.production` builds it in **POS mode** (`VITE_DATA_SOURCE` unset). The marketplace storefront features are only live if `VITE_DATA_SOURCE=marketplace` and `VITE_MARKETPLACE_API_URL` are set in the Vercel project settings. Check them there.
-- **POS frontend (`frontend/`)** is a Vite app; its `.env` points at the Railway POS API (Vercel or a similar static host).
+- **POS frontend (`pos_frontend/`)** is a Vite app; its `.env` points at the Railway POS API (Vercel or a similar static host).
+- **POS folders were renamed** from `backend/` → `pos_backend/` and `frontend/` → `pos_frontend/`. Before deploying a commit with the new names, change the **Root Directory** setting of the POS service in Railway to `pos_backend`, and the POS frontend project's root directory on its host to `pos_frontend`. Otherwise those builds fail because the old folder is gone. Copy the real `.env` files across too if a host or machine keeps them in the folder (they are not in git).
 - **Marketplace API (`marketplace-backend/`) and console (`console/`)**: the repo has **no deploy config** for them. `npm start` runs `NODE_ENV=production node server.js`. The console calls `/api` on its own origin, so in production it must be served behind the same domain or proxy as the API. Use whatever host you set up for them (Railway if that's where the API is). The steps below say "redeploy the service" without assuming a host.
 
 ## New or changed environment variables
@@ -136,9 +137,9 @@ Deploy in this order. Each step is safe on its own: new APIs only add things, so
    ✅ The login page loads. After the password, the code page shows **"Resend code in 60s"**.
 3. **Storefront** (`storefront/`): redeploy on Vercel (production deployment of the merge commit).
    ✅ The home page loads. In marketplace mode, search shows the filter bar.
-4. **POS API** (`backend/`): Railway → the POS service → deploy the merge commit (or it deploys automatically from `main`).
+4. **POS API** (`pos_backend/`): Railway → the POS service → deploy the merge commit (or it deploys automatically from `main`).
    ✅ `curl -s https://posmasspare-parts-production.up.railway.app/api/health` returns 200.
-5. **POS frontend** (`frontend/`): redeploy.
+5. **POS frontend** (`pos_frontend/`): redeploy.
    ✅ The login page loads.
 
 ---

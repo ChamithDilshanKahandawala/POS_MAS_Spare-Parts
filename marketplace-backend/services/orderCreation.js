@@ -11,6 +11,7 @@ const { reserve } = require('./stockReservation');
 const { nextOrderNumber, sellerOrderNumber } = require('./orderNumbers');
 const { notify } = require('./notifications');
 const { queueMessage } = require('./messaging');
+const posOrderBridge = require('./posOrderBridge');
 const SellerMember = require('../models/SellerMember');
 
 const POS_STALE_AFTER_MS = 30 * 60 * 1000; // Part C: 30 minutes
@@ -51,6 +52,12 @@ async function loadItemContext(listingId, qty) {
     const lastSync = seller.posConnection.lastSuccessfulSyncAt;
     if (!lastSync || Date.now() - new Date(lastSync).getTime() > POS_STALE_AFTER_MS) {
       return { issue: { listingId, reason: 'temporarily_unavailable' } };
+    }
+    // Apexora order bridge: while it is on, every order line must map to a
+    // POS product. Publishing an unlinked listing is already refused; this
+    // covers one published before the bridge was switched on.
+    if (posOrderBridge.isBridgeOn(seller) && !listing.posProductId) {
+      return { issue: { listingId, reason: 'no_longer_available' } };
     }
   }
 
@@ -244,6 +251,10 @@ async function attemptPlaceOrder({ customer, address, customerNote, items, idemp
         autoCancelAt,
       }], { session });
       sellerOrderDocs.push(doc);
+      // Apexora order bridge: queue the POS create in this same transaction
+      // (only for a seller whose bridge is on) — it commits with the order
+      // or not at all, and is sent right after commit.
+      await posOrderBridge.queueCreate(doc, group.seller, { session });
     }
 
     const itemsTotalCents = sellerGroups.reduce((s, g) => s + g.itemsTotalCents, 0);
@@ -274,6 +285,7 @@ async function attemptPlaceOrder({ customer, address, customerNote, items, idemp
     }
 
     await session.commitTransaction();
+    if (sellerGroups.some((g) => posOrderBridge.isBridgeOn(g.seller))) posOrderBridge.kickWorker();
 
     // Notifications are deliberately outside the transaction — a failure
     // to notify must never roll back an otherwise-successful order.

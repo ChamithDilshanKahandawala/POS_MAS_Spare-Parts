@@ -504,6 +504,22 @@ const getSaleReceipt = async (req, res) => {
 
 // PUT /api/sales/:id/status
 const updateOrderStatus = async (req, res) => {
+  // Apexora order bridge: a web order created by the Apexora marketplace
+  // (idempotency_key "apexora:<order number>", see services/integrationOrders.js)
+  // is managed from the Apexora console, so its status can't be changed
+  // here. Every other sale goes on exactly as before; an invalid id skips
+  // this check and gets the same response it always did.
+  if (mongoose.isValidObjectId(req.params.id)) {
+    try {
+      const target = await Sale.findById(req.params.id).select('idempotency_key').lean();
+      if (target?.idempotency_key?.startsWith('apexora:')) {
+        return res.status(409).json({ message: 'This is an Apexora order. Manage its status in the Apexora console.' });
+      }
+    } catch (err) {
+      return res.status(500).json({ message: err.message });
+    }
+  }
+
   const session = await mongoose.startSession();
   let sale;
   const stockUpdates = [];

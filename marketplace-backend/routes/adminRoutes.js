@@ -44,7 +44,7 @@ const { getAdminMediaVariant } = require('../controllers/mediaController');
 const { getPosStatus, updatePosConnection } = require('../controllers/adminPosController');
 const {
   listOrders: listAdminOrders, getOrderDetail: getAdminOrderDetail, getOrdersOverview,
-  cancelOrder: cancelAdminOrder, moveOrderOn, addInternalNote,
+  cancelOrder: cancelAdminOrder, moveOrderOn, addInternalNote, retryPosSend: retryAdminPosSend,
 } = require('../controllers/adminOrdersController');
 const { stepUpStart: adminStepUpStart, stepUpVerify: adminStepUpVerify } = require('../controllers/adminStepUpController');
 const {
@@ -133,6 +133,9 @@ const updatePosConnectionBodySchema = z.object({
   enabled: z.boolean().optional(),
   baseUrl: z.string().trim().url().optional(),
   integrationKey: z.string().trim().min(8).optional(),
+  // Apexora order bridge — the POS's INTEGRATION_ORDERS_KEY, and the switch.
+  ordersKey: z.string().trim().min(16).optional(),
+  orderBridgeEnabled: z.boolean().optional(),
   reason: z.string().trim().min(1, 'Reason is required'),
 }).strict();
 
@@ -718,6 +721,8 @@ const adminOrdersQuerySchema = z.object({
   // Follow-up #2 — "Refund needed" (always empty today, every order is
   // COD; the guard for Milestone 7's prepaid orders).
   refundNeeded: z.enum(['true', 'false']).optional(),
+  // Apexora order bridge — "POS send failed" / "Waiting to reach the POS".
+  posBridge: z.enum(['failed', 'waiting']).optional(),
 }).strict();
 
 const adminCancelOrderBodySchema = z.object({ reason: z.string().trim().min(1).max(300) }).strict();
@@ -741,6 +746,12 @@ router.post(
   requireAuth, requirePlatform(PLATFORM_ROLES), requireValidObjectId('id'),
   validate({ body: moveOrderOnBodySchema }),
   asyncHandler(moveOrderOn)
+);
+router.post(
+  '/orders/:id/pos-retry',
+  requireAuth, requirePlatform(PLATFORM_ROLES), requireValidObjectId('id'),
+  validate({ body: z.object({}).strict() }),
+  asyncHandler(retryAdminPosSend)
 );
 router.post(
   '/orders/:id/notes',

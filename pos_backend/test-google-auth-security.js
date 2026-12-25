@@ -1,6 +1,6 @@
 // Regression test for the Google-auth fix in controllers/authController.js.
 // Spawns the real server (never against production — always the dev
-// database from backend/.env.development) with controlled env vars per
+// database from pos_backend/.env.development) with controlled env vars per
 // scenario, and hits the real /api/auth/google route over HTTP with a
 // forged (unsigned) token. Run with: node test-google-auth-security.js
 //

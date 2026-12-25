@@ -2,14 +2,14 @@ const mongoose = require("mongoose");
 
 // Database names that must never be reachable from marketplace-backend,
 // no matter what MONGO_URI says or what NODE_ENV claims — these belong to
-// the separate POS system (backend/ + frontend/), which this project must
+// the separate POS system (pos_backend/ + pos_frontend/), which this project must
 // never affect. Checked unconditionally, before the NODE_ENV-based rule
 // below even runs.
 const FORBIDDEN_DB_NAMES = ["sparepartspos", "storefront_dev"];
 
 // The one dev database name this app is allowed to run against outside
 // NODE_ENV=production. Kept here (not read from env) for the same reason
-// backend/config/db.js keeps PRODUCTION_DB_NAME here — a dev run can't
+// pos_backend/config/db.js keeps PRODUCTION_DB_NAME here — a dev run can't
 // silently end up somewhere else just because .env.development was
 // missing and something fell back to an unexpected MONGO_URI.
 const DEV_DB_NAME = "apexora_dev";

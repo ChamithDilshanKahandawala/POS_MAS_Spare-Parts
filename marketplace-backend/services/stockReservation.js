@@ -67,4 +67,38 @@ async function restock(listingId, qty, { session } = {}) {
   );
 }
 
-module.exports = { reserve, release, consume, restock };
+// Atomic per-line hold release (Apexora order bridge fix). The older
+// pattern — read the order, check item.reservationStatus === 'active' in
+// memory, release(), save — could release the same hold twice when two
+// paths ran at once (e.g. a cancel and the POS sync's release, or two
+// "Recorded in POS" clicks), lowering reservedQty below what is really
+// held. Here the line is claimed first with a filter that re-checks
+// 'active' at the moment of the write; only the one caller whose claim
+// matched releases the listing's hold. Returns true if this call released it.
+async function releaseLine(sellerOrderId, item, { session } = {}) {
+  const SellerOrder = require('../models/SellerOrder');
+  const claimed = await SellerOrder.updateOne(
+    { _id: sellerOrderId, items: { $elemMatch: { _id: item._id, reservationStatus: 'active' } } },
+    { $set: { 'items.$.reservationStatus': 'released' } },
+    { session }
+  );
+  if (claimed.modifiedCount !== 1) return false;
+  await release(item.listing, item.qty, { session });
+  return true;
+}
+
+// Releases every still-active line of one seller order via releaseLine().
+// When given a loaded document, its in-memory lines are updated to match
+// (released either by this call or, moments earlier, by someone else), so
+// a later order.save() never writes 'active' back over them.
+async function releaseActiveLines(order, { session } = {}) {
+  let released = 0;
+  for (const item of order.items) {
+    if (item.reservationStatus !== 'active') continue;
+    if (await releaseLine(order._id, item, { session })) released += 1;
+    item.reservationStatus = 'released';
+  }
+  return released;
+}
+
+module.exports = { reserve, release, consume, restock, releaseLine, releaseActiveLines };

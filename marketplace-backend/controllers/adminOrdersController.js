@@ -6,7 +6,8 @@
 const SellerOrder = require('../models/SellerOrder');
 const Seller = require('../models/Seller');
 const { STATUSES } = require('../models/SellerOrder');
-const { release } = require('../services/stockReservation');
+const { releaseActiveLines } = require('../services/stockReservation');
+const posOrderBridge = require('../services/posOrderBridge');
 const { notify } = require('../services/notifications');
 const { logAction } = require('../services/auditLog');
 const SellerMember = require('../models/SellerMember');
@@ -15,13 +16,16 @@ const { postDeliveryLedgerEntries } = require('../services/ledger');
 // GET /api/admin/orders — filters: seller, status, date range, district,
 // search by order number, refundNeeded (follow-up #2).
 const listOrders = async (req, res) => {
-  const { seller, status, from, to, district, search, page = 1, limit = 20, refundNeeded } = req.query;
+  const { seller, status, from, to, district, search, page = 1, limit = 20, refundNeeded, posBridge } = req.query;
   const filter = {};
   if (seller) filter.seller = seller;
   if (status) filter.status = status === 'cancelled' ? { $in: ['cancelled', 'delivery_failed', 'returned'] } : status;
   if (district) filter['shippingAddress.district'] = district;
   if (search) filter.orderNumber = { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
   if (refundNeeded === 'true') filter.refundNeeded = true;
+  // Apexora order bridge: "POS send failed" / "Waiting to reach the POS".
+  if (posBridge === 'failed') filter['posBridge.state'] = { $in: ['failed', 'cancel_failed'] };
+  if (posBridge === 'waiting') filter['posBridge.state'] = { $in: ['queued', 'cancel_queued'] };
   if (from || to) {
     filter.createdAt = {};
     if (from) filter.createdAt.$gte = new Date(from);
@@ -43,7 +47,30 @@ const getOrderDetail = async (req, res) => {
   const order = await SellerOrder.findById(req.params.id)
     .populate('seller', 'name displayName slug').populate('customer', 'name email phone').lean();
   if (!order) return res.status(404).json({ message: 'Order not found' });
-  res.json({ order });
+  // Apexora order bridge: the POS send history (attempts, last error),
+  // for a bridged order only. Never holds POS prices, cost or profit.
+  const posJobs = order.posBridge?.enabled ? await posOrderBridge.jobsFor(order._id) : [];
+  res.json({ order, posJobs });
+};
+
+// POST /api/admin/orders/:id/pos-retry — Apexora order bridge: puts a
+// failed POS send (create or cancel) back in the queue. Audited.
+const retryPosSend = async (req, res) => {
+  const order = await SellerOrder.findById(req.params.id).select('orderNumber').lean();
+  if (!order) return res.status(404).json({ message: 'Order not found' });
+  let job;
+  try {
+    job = await posOrderBridge.retryFailed(order._id);
+  } catch (err) {
+    if (err instanceof posOrderBridge.BridgeActionError) return res.status(err.statusCode).json({ message: err.message });
+    throw err;
+  }
+  await logAction({
+    actor: req.user, actorRole: req.user.platformRole, action: 'order.pos_retry',
+    targetType: 'SellerOrder', targetId: order._id, before: { posSend: 'failed' }, after: { posSend: 'queued', action: job.action },
+    summary: `Retried sending order ${order.orderNumber} to the POS (${job.action})`,
+  });
+  res.json({ order: await SellerOrder.findById(order._id).lean() });
 };
 
 // GET /api/admin/orders-overview — Part F: orders today, waiting for
@@ -81,13 +108,11 @@ const cancelOrder = async (req, res) => {
   // so this never actually fires yet; see the identical check in
   // sellerOrdersController.js's cancelled branch.
   if (order.paymentMethod !== 'cod') order.refundNeeded = true;
-  for (const item of order.items) {
-    if (item.reservationStatus === 'active') {
-      await release(item.listing, item.qty);
-      item.reservationStatus = 'released';
-    }
-  }
   await order.save();
+  // Atomic per-line release, kept for a bridged order the POS already
+  // has (services/posOrderBridge.js onOrderCancelled).
+  const { releaseNow } = await posOrderBridge.onOrderCancelled(order);
+  if (releaseNow) await releaseActiveLines(order);
 
   await logAction({
     actor: req.user, actorRole: req.user.platformRole, action: 'order.cancel',
@@ -154,4 +179,4 @@ const addInternalNote = async (req, res) => {
   res.status(201).json({ internalNotes: order.internalNotes });
 };
 
-module.exports = { listOrders, getOrderDetail, getOrdersOverview, cancelOrder, moveOrderOn, addInternalNote, STATUSES };
+module.exports = { listOrders, getOrderDetail, getOrdersOverview, cancelOrder, moveOrderOn, addInternalNote, retryPosSend, STATUSES };

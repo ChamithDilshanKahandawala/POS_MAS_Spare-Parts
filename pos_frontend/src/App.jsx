@@ -47,6 +47,17 @@ function GlobalSocketManager() {
     });
 
     socket.on('new_web_order', (sale) => {
+      // Apexora order bridge: the POS also sends this event when the Apexora
+      // marketplace cancels one of its web orders, so the Web orders page
+      // reloads. That is not a new order — show a plain "cancelled" toast
+      // instead of the "New Web Order!" ping.
+      if (sale?.order_status === 'Cancelled') {
+        const apx = sale.idempotency_key?.startsWith('apexora:') ? sale.idempotency_key.slice('apexora:'.length) : '';
+        toast(`Web order cancelled: ${sale.invoice_number}${apx ? ` (Apexora ${apx})` : ''}`, { icon: '❌', duration: 8000 });
+        window.dispatchEvent(new CustomEvent('web_order_received'));
+        return;
+      }
+
       // Create HTML Audio element for a simple notification ping
       try {
         const audio = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3');

@@ -84,7 +84,7 @@ All of them are fixed here, each with a regression test that fails before the fi
 | Storefront lint + build | pass |
 | POS frontend build | pass (lint: the 25 known items, unchanged) |
 | Playwright (`storefront/tests-e2e`) | 32/32 pass (31 + 1 new price-filter test) |
-| POS scripts (`backend/test-*.js`, 7 files) | all pass |
+| POS scripts (`pos_backend/test-*.js`, 7 files) | all pass |
 | Guide §2 health | `/health` 200; `X-Request-Id` on every response |
 | Guide §10 Finance and payouts | 10.1–10.10 pass (API calls the console makes, local dev), plus the run page in a browser |
 | Guide §11 Admin tools | 11.1–11.13 pass (11.10 Retry not run: no failed message exists in dev), plus the Settings step-up window in a browser |

@@ -12,6 +12,26 @@ import useIsMobile from '../hooks/useIsMobile';
 import { getFiscalMonthRange } from '../utils/fiscalDate';
 import { getColomboDateString } from '../utils/colomboDate';
 
+// ── Apexora order bridge ─────────────────────────────────────────────────────
+// Web orders created by the Apexora marketplace carry idempotency_key
+// "apexora:<APX order number>". Their status is managed in the Apexora
+// console (the API refuses status changes with 409), so the dropdown is
+// locked here and the APX number is shown so staff can match the order.
+const APEXORA_PREFIX = 'apexora:';
+const apexoraOrderNumber = (order) =>
+  order?.idempotency_key?.startsWith(APEXORA_PREFIX) ? order.idempotency_key.slice(APEXORA_PREFIX.length) : null;
+
+function ApexoraBadge({ orderNumber }) {
+  return (
+    <span
+      title="Apexora marketplace order"
+      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '10px', fontWeight: 700, padding: '3px 8px', borderRadius: '999px', background: 'rgba(99,102,241,0.12)', color: '#6366f1', letterSpacing: '0.3px' }}
+    >
+      APEXORA <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{orderNumber}</span>
+    </span>
+  );
+}
+
 // ── Status config ─────────────────────────────────────────────────────────────
 const STATUSES = [
   { value: 'All',        label: 'All Orders',  color: 'var(--text-muted)',   bg: 'var(--bg-secondary)',               icon: ShoppingBag },
@@ -114,7 +134,8 @@ export default function WebOrdersPage() {
       o.invoice_number?.toLowerCase().includes(q) ||
       o.customer_name?.toLowerCase().includes(q) ||
       o.customer_phone?.includes(q) ||
-      o.tracking_number?.toLowerCase().includes(q)
+      o.tracking_number?.toLowerCase().includes(q) ||
+      apexoraOrderNumber(o)?.toLowerCase().includes(q)
     );
   }
   return result;
@@ -288,6 +309,7 @@ export default function WebOrdersPage() {
             {filteredOrders.map(order => {
               const statusConf = getStatusConfig(order.order_status || 'Pending');
               const StatusIcon = statusConf.icon;
+              const apxNumber = apexoraOrderNumber(order);
               return (
                 <div key={order._id} className="glass-card" style={{ padding: '0', borderRadius: '16px', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
                   {/* Card Header */}
@@ -309,6 +331,11 @@ export default function WebOrdersPage() {
 
                   {/* Card Body */}
                   <div style={{ padding: '16px 18px', flex: 1 }}>
+                    {apxNumber && (
+                      <div style={{ marginBottom: '10px' }}>
+                        <ApexoraBadge orderNumber={apxNumber} />
+                      </div>
+                    )}
                     {/* Customer info */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
                       <div>
@@ -373,11 +400,18 @@ export default function WebOrdersPage() {
 
                   {/* Card Footer — Actions */}
                   <div style={{ padding: '12px 18px', borderTop: '1px solid var(--border)', display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    {apxNumber && (
+                      <span style={{ flex: 1, fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>
+                        Manage in the Apexora console
+                      </span>
+                    )}
                     <select
                       className="select-field"
                       value={order.order_status || 'Pending'}
                       onChange={(e) => handleStatusChange(order._id, e.target.value)}
-                      style={{ flex: 1, padding: '8px 10px', fontSize: '12px', borderRadius: '8px' }}
+                      disabled={Boolean(apxNumber)}
+                      title={apxNumber ? 'Manage in the Apexora console' : undefined}
+                      style={{ flex: 1, padding: '8px 10px', fontSize: '12px', borderRadius: '8px', ...(apxNumber ? { opacity: 0.6, cursor: 'not-allowed' } : {}) }}
                     >
                       <option value="Pending">⏳ Pending</option>
                       <option value="Processing">📦 Processing</option>
@@ -457,6 +491,13 @@ export default function WebOrdersPage() {
               </button>
             </div>
 
+            {apexoraOrderNumber(detailModal) && (
+              <div style={{ marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <ApexoraBadge orderNumber={apexoraOrderNumber(detailModal)} />
+                <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>Manage in the Apexora console</span>
+              </div>
+            )}
+
             {/* Status Badge large */}
             {(() => {
               const sc = getStatusConfig(detailModal.order_status || 'Pending');
@@ -478,6 +519,7 @@ export default function WebOrdersPage() {
                 ['Payment', detailModal.payment_method],
                 ['Tracking', detailModal.tracking_number || '—'],
                 ['Address', detailModal.shipping_address || 'N/A'],
+                ...(apexoraOrderNumber(detailModal) ? [['COD to collect', fmtRs(detailModal.cod_amount)]] : []),
               ].map(([k, v]) => (
                 <div key={k}>
                   <div style={{ fontSize: '9px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '2px' }}>{k}</div>
@@ -485,6 +527,13 @@ export default function WebOrdersPage() {
                 </div>
               ))}
             </div>
+
+            {apexoraOrderNumber(detailModal) && detailModal.notes && (
+              <div style={{ marginBottom: '16px', background: 'var(--bg-secondary)', borderRadius: '10px', padding: '12px' }}>
+                <div style={{ fontSize: '9px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px' }}>Notes</div>
+                <div style={{ fontSize: '12px', color: 'var(--text-primary)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{detailModal.notes}</div>
+              </div>
+            )}
 
             {/* Items Table */}
             <div style={{ maxHeight: '220px', overflowY: 'auto', marginBottom: '16px', border: '1px solid var(--border-light)', borderRadius: '10px' }}>

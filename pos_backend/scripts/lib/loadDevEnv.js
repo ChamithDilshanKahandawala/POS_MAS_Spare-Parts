@@ -1,4 +1,4 @@
-// Shared entry point for every standalone script in backend/ (seed
+// Shared entry point for every standalone script in pos_backend/ (seed
 // scripts, test-*.js) that connects to MongoDB directly, outside the
 // Express app. Call this before requiring any model/controller that
 // touches process.env.MONGO_URI.
@@ -28,7 +28,7 @@ function loadDevEnv() {
   // NODE_ENV=production can't cause a production-named file to load at all.
   if (process.env.NODE_ENV === 'production') {
     console.error(
-      '❌ Refusing to run: NODE_ENV=production. Standalone scripts in backend/ ' +
+      '❌ Refusing to run: NODE_ENV=production. Standalone scripts in pos_backend/ ' +
       'never run against production, regardless of what MONGO_URI would resolve to.'
     );
     process.exit(1);
@@ -45,7 +45,7 @@ function loadDevEnv() {
   if (dbName === PRODUCTION_DB_NAME) {
     console.error(
       `❌ Refusing to run: MONGO_URI resolves to the production database ("${dbName}"). ` +
-      `Point MONGO_URI at a dev database (e.g. "${PRODUCTION_DB_NAME}_dev") in backend/.env.development instead.`
+      `Point MONGO_URI at a dev database (e.g. "${PRODUCTION_DB_NAME}_dev") in pos_backend/.env.development instead.`
     );
     process.exit(1);
   }

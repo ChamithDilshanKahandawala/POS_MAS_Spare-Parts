@@ -64,7 +64,7 @@ export const SELLERS = [
 ];
 
 // Every POS-mode product belongs to the single seller above — there's no
-// per-product seller field in backend/models/Product.js. Milestone 5's
+// per-product seller field in pos_backend/models/Product.js. Milestone 5's
 // marketplace mode DOES have real multi-seller data: a listing normalized
 // by src/api/marketplaceAdapters.js's normalizeListing() carries its own
 // real seller under `__seller` ({ id, name, slug, district }), which this
@@ -123,7 +123,7 @@ export const DELIVERY_OPTIONS = [
 // item, damaged in transit, not as described) — see /returns.
 export const RETURN_WINDOW_DAYS = 7;
 
-// The real category list, matching backend/models/Product.js's `category`
+// The real category list, matching pos_backend/models/Product.js's `category`
 // enum exactly. Single source of truth — StorefrontPage's pills, the navbar's
 // "Shop by category", the footer's quick links, and CategoryPage's
 // not-found suggestions all import this instead of hardcoding their own
@@ -135,7 +135,7 @@ export const CATEGORIES = [
 ];
 
 // Simple district -> delivery estimate rule for the order-success page.
-// There's no stored `district` field on a Sale (backend/models/Sale.js) —
+// There's no stored `district` field on a Sale (pos_backend/models/Sale.js) —
 // CheckoutPage concatenates it into the single `shipping_address` string
 // ("${address}, ${city}, ${district}"), so the order-success page parses
 // the district back out of that string (its last comma-separated segment)

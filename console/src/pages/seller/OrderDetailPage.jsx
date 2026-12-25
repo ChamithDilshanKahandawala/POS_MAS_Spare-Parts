@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, User, Phone, MapPin, MessageSquare, Truck, Printer, AlertTriangle, CheckCircle2, MessageCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getMyOrderDetail, transitionMyOrder, markOrderPosRecorded, markOrderReturnPosRecorded } from '../../api/services';
+import { getMyOrderDetail, transitionMyOrder, markOrderPosRecorded, markOrderReturnPosRecorded, retryOrderPosSend } from '../../api/services';
+import { PosBridgePanel } from '../../components/PosBridgeStatus';
 import { formatLKR } from '../../utils/formatLKR';
 import { formatDateTime } from '../../utils/formatDateTime';
 
@@ -135,7 +136,12 @@ export default function OrderDetailPage() {
         </div>
       )}
 
-      {posConnected && !order.posRecorded && (
+      <PosBridgePanel order={order} onRetry={retryOrderPosSend} onRetried={load} />
+
+      {/* Apexora order bridge: a bridged order is recorded in the POS
+          automatically — the manual tick is offered only once sending it
+          has failed (the API refuses it otherwise). */}
+      {posConnected && !order.posRecorded && (!order.posBridge?.enabled || order.posBridge.state === 'failed') && (
         <div className="glass-card" style={{ padding: '16px 18px', borderRadius: '12px', marginBottom: '16px', border: '1px solid var(--accent-primary)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
           <span style={{ fontSize: '13px' }}>{t('orders.detail.posReminder')}</span>
           <button className="btn-secondary" disabled={submitting} onClick={handlePosRecorded}>

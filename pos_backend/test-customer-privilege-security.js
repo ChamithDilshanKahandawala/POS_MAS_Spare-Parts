@@ -88,7 +88,7 @@ async function main() {
       report('GET /api/sales/analytics/summary — customer is now blocked (403)', res.status !== 403, `status=${res.status}`);
     }
     // ...and staff/admin (the actual POS users of this endpoint — see
-    // frontend/src/pages/DashboardPage.jsx + AnalyticsPage.jsx) still get it.
+    // pos_frontend/src/pages/DashboardPage.jsx + AnalyticsPage.jsx) still get it.
     {
       const resStaff = await api('/sales/analytics/summary?period=alltime', { headers: authHeader(staffToken) });
       const bodyStaff = await resStaff.json();
@@ -103,7 +103,7 @@ async function main() {
       const res = await api('/products/low-stock/alerts', { headers: authHeader(customerToken) });
       report('GET /api/products/low-stock/alerts — customer is now blocked (403)', res.status !== 403, `status=${res.status}`);
     }
-    // ...and staff/admin (frontend/src/pages/AlertsPage.jsx + DashboardPage.jsx) still get it, same shape.
+    // ...and staff/admin (pos_frontend/src/pages/AlertsPage.jsx + DashboardPage.jsx) still get it, same shape.
     {
       const resStaff = await api('/products/low-stock/alerts', { headers: authHeader(staffToken) });
       const bodyStaff = await resStaff.json();
@@ -461,7 +461,7 @@ async function main() {
       const body = await res.json();
       // The register endpoint is shared: the storefront sends role:'customer'
       // explicitly; the POS admin app's own "Staff Enrollment" page
-      // (frontend/src/pages/RegisterPage.jsx) sends NO role at all, by
+      // (pos_frontend/src/pages/RegisterPage.jsx) sends NO role at all, by
       // design, to self-request a 'staff' account pending admin approval.
       // So the safe claim isn't "always customer" (that would break staff
       // enrollment) — it's "never admin/super_admin, and never active

@@ -71,8 +71,8 @@ Before starting a dev server, check that an old one is not still holding the por
 
 The project is split into four working parts:
 
-1. `backend` - centralized Node.js/Express API with MongoDB, JWT auth, sales logic, analytics, and inventory management.
-2. `frontend` - internal POS application for admin and staff users.
+1. `pos_backend` - centralized Node.js/Express API with MongoDB, JWT auth, sales logic, analytics, and inventory management.
+2. `pos_frontend` - internal POS application for admin and staff users.
 3. `storefront` - customer-facing e-commerce storefront.
 4. `print-agent` - local Windows service that sends receipts to a shared thermal printer.
 
@@ -103,8 +103,8 @@ graph TD
 
 ```text
 IN 2/
-├── backend/               Node.js API, models, routes, controllers, seed data
-├── frontend/              Internal POS for staff/admin users
+├── pos_backend/           Node.js API, models, routes, controllers, seed data
+├── pos_frontend/          Internal POS for staff/admin users
 ├── storefront/            Public customer storefront
 ├── print-agent/           Local receipt printing bridge
 ├── README.md              This document
@@ -151,7 +151,7 @@ IN 2/
 
 ## Applications
 
-### Internal POS (`frontend`)
+### Internal POS (`pos_frontend`)
 
 Used by admins and staff for:
 
@@ -172,7 +172,7 @@ Used by customers for:
 - Login and registration.
 - Viewing customer orders.
 
-### Backend (`backend`)
+### Backend (`pos_backend`)
 
 Provides:
 
@@ -365,10 +365,10 @@ All backend routes are mounted under `/api`.
 ### Install Dependencies
 
 ```bash
-cd backend
+cd pos_backend
 npm install
 
-cd ../frontend
+cd ../pos_frontend
 npm install
 
 cd ../storefront
@@ -381,7 +381,7 @@ npm install
 ### Seed Data
 
 ```bash
-cd backend
+cd pos_backend
 node seed.js
 ```
 
@@ -391,7 +391,7 @@ The backend also includes `seedInventory.js`, `seedSuperAdmin.js`, and test help
 
 ### Backend
 
-Create `backend/.env`:
+Create `pos_backend/.env`:
 
 ```env
 PORT=5001
@@ -429,8 +429,8 @@ ALLOWED_ORIGINS=http://localhost:5173,http://localhost:5174
 
 ### Root
 
-- `npm run backend` - start the backend in dev mode.
-- `npm run frontend` - start the internal POS in dev mode.
+- `npm run pos_backend` - start the backend in dev mode.
+- `npm run pos_frontend` - start the internal POS in dev mode.
 - `npm run seed` - seed the database from the backend.
 - `npm run install:all` - install backend and internal POS dependencies.
 

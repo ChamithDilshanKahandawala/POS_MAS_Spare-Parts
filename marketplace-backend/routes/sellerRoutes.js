@@ -16,7 +16,7 @@ const {
 } = require('../controllers/sellerListingsController');
 const { uploadListingMedia, deleteListingMedia, getSellerMediaVariant } = require('../controllers/mediaController');
 const { listProducts: listPosProducts, importSelected: importPosProducts, syncNow: syncPosNow, getStatus: getPosStatus } = require('../controllers/sellerPosController');
-const { listOrders: listSellerOrders, getOrderDetail: getSellerOrderDetail, transitionOrder, markPosRecorded, markReturnPosRecorded } = require('../controllers/sellerOrdersController');
+const { listOrders: listSellerOrders, getOrderDetail: getSellerOrderDetail, transitionOrder, markPosRecorded, markReturnPosRecorded, retryPosSend } = require('../controllers/sellerOrdersController');
 const {
   listReturns: listSellerReturns,
   getReturn: getSellerReturn,
@@ -428,6 +428,17 @@ router.post(
   requireValidObjectId('id'),
   validate({ body: z.object({}).strict() }),
   asyncHandler(markPosRecorded)
+);
+// Apexora order bridge — Retry a failed POS send (same access as the
+// "Recorded in POS" tick above).
+router.post(
+  '/orders/:id/pos-retry',
+  requireAuth,
+  requireSellerMember(ANY_MEMBER),
+  requireActiveStore,
+  requireValidObjectId('id'),
+  validate({ body: z.object({}).strict() }),
+  asyncHandler(retryPosSend)
 );
 router.post(
   '/orders/:id/return-pos-recorded',

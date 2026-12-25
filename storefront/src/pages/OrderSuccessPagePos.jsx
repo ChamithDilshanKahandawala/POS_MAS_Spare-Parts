@@ -18,12 +18,12 @@ import { SHOP_INFO, PLATFORM_INFO, getDeliveryEstimate, getSellerForProduct } fr
 
 const DEFAULT_TITLE = `${PLATFORM_INFO.name} | Vehicle Parts Marketplace in Sri Lanka`;
 // Every order today is fulfilled by the same single seller (no per-item
-// seller field exists in backend/models/Sale.js) — getSellerForProduct()
+// seller field exists in pos_backend/models/Sale.js) — getSellerForProduct()
 // takes no args and always returns it, same as everywhere else this helper
 // is used.
 const orderSeller = getSellerForProduct();
 
-// order_status enum, from backend/models/Sale.js: Pending/Processing/
+// order_status enum, from pos_backend/models/Sale.js: Pending/Processing/
 // Shipped/Delivered map onto the 4-step happy path; Cancelled/Returned are
 // terminal/exception states shown as a banner instead (see render below).
 const STATUS_TO_STEP_INDEX = { Pending: 0, Processing: 1, Shipped: 2, Delivered: 3 };
